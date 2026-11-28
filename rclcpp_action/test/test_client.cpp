@@ -391,7 +391,7 @@ TEST_F(TestClient, construction_and_destruction_callback_group)
 TEST_F(TestClient, construction_and_destruction_rcl_errors)
 {
   {
-    auto mock = mocking_utils::patch_and_return(
+    auto mock = mocking_utils::inject_on_return(
       "lib:rclcpp_action", rcl_action_client_fini, RCL_RET_ERROR);
     // It just logs an error message and continues
     EXPECT_NO_THROW(
@@ -577,6 +577,7 @@ TEST_F(TestClient, is_ready) {
       "lib:rclcpp_action", rcl_action_client_wait_set_get_entities_ready, RCL_RET_ERROR);
     EXPECT_THROW(action_client->is_ready(wait_set), rclcpp::exceptions::RCLError);
   }
+  EXPECT_EQ(RCL_RET_OK, rcl_wait_set_fini(&wait_set));
   client_node.reset();  // Drop node before action client
 }
 
