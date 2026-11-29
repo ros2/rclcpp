@@ -207,7 +207,7 @@ TEST_F(TestGenericClient, construct_with_rcl_error) {
   }
   {
     // reset() is required for this one
-    auto mock = mocking_utils::patch_and_return("lib:rclcpp", rcl_client_fini, RCL_RET_ERROR);
+    auto mock = mocking_utils::inject_on_return("lib:rclcpp", rcl_client_fini, RCL_RET_ERROR);
     EXPECT_NO_THROW(
       node->create_generic_client("test_service", "test_msgs/srv/Empty").reset());
   }
