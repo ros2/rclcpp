@@ -213,7 +213,8 @@ protected:
   std::shared_ptr<rcl_node_t> node_handle_;
 
   // The introspection publisher keeps a raw pointer to this clock's rcl handle and uses it while
-  // finalizing the service. Keep the clock alive until service_handle_ (declared below) is finalized.
+  // finalizing the service. Keep the clock alive until service_handle_ (declared below) is
+  // finalized.
   rclcpp::Clock::SharedPtr introspection_clock_;
 
   std::recursive_mutex callback_mutex_;
