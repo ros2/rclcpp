@@ -167,7 +167,10 @@ public:
     gid_.implementation_identifier = "mock_rmw";
     auto ptr_value = reinterpret_cast<std::uintptr_t>(this);
     for (size_t i = 0; i < RMW_GID_STORAGE_SIZE; ++i) {
-      gid_.data[i] = static_cast<uint8_t>((ptr_value >> (i * 8)) & 0xFF);
+      // The GID is wider than a pointer, so zero the bytes past the end of it. Shifting a
+      // std::uintptr_t by its width or more is undefined behavior.
+      gid_.data[i] = (i < sizeof(ptr_value)) ?
+        static_cast<uint8_t>((ptr_value >> (i * 8)) & 0xFF) : 0;
     }
   }
 
