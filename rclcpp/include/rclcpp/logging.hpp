@@ -205,11 +205,15 @@
 #define RCLCPP_LOG_STREAM_EXPRESSION(severity, logger, expression, stream_arg) \
   do { \
     RCLCPP_STATIC_ASSERT_LOGGER(logger); \
-    if (expression) { \
-      std::stringstream rclcpp_stream_ss_; \
-      rclcpp_stream_ss_ << stream_arg; \
-      RCUTILS_LOG_NAMED(severity, (logger).get_name(), "%s", rclcpp_stream_ss_.str().c_str()); \
-    } \
+    RCUTILS_LOG_EXPRESSION_NAMED( \
+      severity, \
+      expression, \
+      (logger).get_name(), \
+      "%s", ([&]() { \
+        std::stringstream rclcpp_stream_ss_; \
+        rclcpp_stream_ss_ << stream_arg; \
+        return rclcpp_stream_ss_.str(); \
+      }()).c_str()); \
   } while (0)
 
 /**
