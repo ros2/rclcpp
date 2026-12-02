@@ -182,6 +182,34 @@ TEST_F(TestLoggingMacros, test_logging_function) {
   EXPECT_EQ("message 5", g_last_log_event.message);
 }
 
+TEST_F(TestLoggingMacros, test_logging_stream_function) {
+  for (int i : {1, 2, 3, 4, 5, 6}) {
+    g_counter = i;
+    RCLCPP_DEBUG_STREAM_FUNCTION(g_logger, &mod3, "debug message " << i);
+    RCLCPP_INFO_STREAM_FUNCTION(g_logger, &mod3, "info message " << i);
+    RCLCPP_WARN_STREAM_FUNCTION(g_logger, &mod3, "warn message " << i);
+    RCLCPP_ERROR_STREAM_FUNCTION(g_logger, &mod3, "error message " << i);
+    RCLCPP_FATAL_STREAM_FUNCTION(g_logger, &mod3, "fatal message " << i);
+  }
+  EXPECT_EQ(20u, g_log_calls);
+  EXPECT_EQ(RCUTILS_LOG_SEVERITY_FATAL, g_last_log_event.level);
+  EXPECT_EQ("fatal message 5", g_last_log_event.message);
+}
+
+TEST_F(TestLoggingMacros, test_logging_format_function) {
+  for (int i : {1, 2, 3, 4, 5, 6}) {
+    g_counter = i;
+    RCLCPP_DEBUG_FMT_FUNCTION(g_logger, &mod3, "debug message {}", i);
+    RCLCPP_INFO_FMT_FUNCTION(g_logger, &mod3, "info message {}", i);
+    RCLCPP_WARN_FMT_FUNCTION(g_logger, &mod3, "warn message {}", i);
+    RCLCPP_ERROR_FMT_FUNCTION(g_logger, &mod3, "error message {}", i);
+    RCLCPP_FATAL_FMT_FUNCTION(g_logger, &mod3, "fatal message {}", i);
+  }
+  EXPECT_EQ(20u, g_log_calls);
+  EXPECT_EQ(RCUTILS_LOG_SEVERITY_FATAL, g_last_log_event.level);
+  EXPECT_EQ("fatal message 5", g_last_log_event.message);
+}
+
 TEST_F(TestLoggingMacros, test_logging_skipfirst) {
   for (uint32_t i : {1, 2, 3, 4, 5}) {
     RCLCPP_WARN_SKIPFIRST(g_logger, "message %u", i);
