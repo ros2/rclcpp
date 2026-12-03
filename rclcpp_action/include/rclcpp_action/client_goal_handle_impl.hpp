@@ -67,6 +67,34 @@ ClientGoalHandle<ActionT>::async_get_result()
 }
 
 template<typename ActionT>
+std::shared_ptr<typename ClientGoalHandle<ActionT>::ResultSelfReference>
+ClientGoalHandle<ActionT>::arm_result_self_reference(SharedPtr self)
+{
+  auto reference = std::make_shared<ResultSelfReference>();
+  reference->strong = self;
+  reference->weak = self;
+  std::lock_guard<std::recursive_mutex> guard(handle_mutex_);
+  result_self_reference_ = reference;
+  return reference;
+}
+
+template<typename ActionT>
+void
+ClientGoalHandle<ActionT>::release_result_self_reference()
+{
+  std::shared_ptr<ResultSelfReference> reference;
+  {
+    std::lock_guard<std::recursive_mutex> guard(handle_mutex_);
+    reference = result_self_reference_;
+  }
+  if (!reference) {
+    return;
+  }
+  std::lock_guard<std::mutex> guard(reference->mutex);
+  reference->strong.reset();
+}
+
+template<typename ActionT>
 void
 ClientGoalHandle<ActionT>::set_result(const WrappedResult & wrapped_result)
 {

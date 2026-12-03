@@ -765,6 +765,62 @@ TEST_F(TestGenericClientAgainstServer, async_send_goal_with_result_callback_wait
   EXPECT_EQ(3, result->sequence.back());
 }
 
+TEST_F(TestGenericClientAgainstServer, stop_callbacks_releases_result_self_reference)
+{
+  auto action_generic_client = rclcpp_action::create_generic_client(
+    client_node,
+    action_name,
+    "test_msgs/action/Fibonacci");
+  ASSERT_TRUE(action_generic_client->wait_for_action_server(WAIT_FOR_SERVER_TIMEOUT));
+
+  // Hold the result service in its wait loop so the result response is not delivered.
+  enable_pending_handling_goal();
+
+  bool result_callback_received = false;
+  auto send_goal_ops = rclcpp_action::GenericClient::SendGoalOptions();
+  send_goal_ops.result_callback =
+    [&result_callback_received](const rclcpp_action::GenericClientGoalHandle::WrappedResult &) {
+      result_callback_received = true;
+    };
+
+  ActionGoal goal;
+  goal.order = 4;
+  auto future_goal_handle =
+    action_generic_client->async_send_goal(&goal, sizeof(goal), send_goal_ops);
+
+  // Stop once the goal is accepted. A further server spin would enter the result callback and
+  // block while pending_handle_goal_ is set.
+  const auto deadline = std::chrono::steady_clock::now() + WAIT_FOR_SERVER_TIMEOUT;
+  std::future_status status = std::future_status::timeout;
+  while (std::chrono::steady_clock::now() < deadline) {
+    server_executor.spin_some();
+    client_executor.spin_some();
+    status = future_goal_handle.wait_for(0s);
+    if (std::future_status::ready == status) {
+      break;
+    }
+  }
+  ASSERT_EQ(std::future_status::ready, status);
+
+  auto goal_handle = future_goal_handle.get();
+  ASSERT_NE(nullptr, goal_handle);
+  EXPECT_TRUE(goal_handle->is_result_aware());
+  std::weak_ptr<rclcpp_action::GenericClientGoalHandle> weak_goal_handle = goal_handle;
+  const auto goal_id = goal_handle->get_goal_id();
+  goal_handle.reset();
+  future_goal_handle = {};
+  // The result callback's self reference is the only remaining owner.
+  EXPECT_FALSE(weak_goal_handle.expired());
+
+  action_generic_client->stop_callbacks(goal_id);
+  EXPECT_TRUE(weak_goal_handle.expired());
+
+  disable_pending_handling_goal();
+  server_executor.spin_some();
+  client_executor.spin_some();
+  EXPECT_FALSE(result_callback_received);
+}
+
 TEST_F(TestGenericClientAgainstServer, async_get_result_with_callback)
 {
   auto action_generic_client = rclcpp_action::create_generic_client(
