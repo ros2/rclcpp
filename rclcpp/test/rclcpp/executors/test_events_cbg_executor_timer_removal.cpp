@@ -183,3 +183,24 @@ TEST_F(TestEventsCBGExecutorTimerRemoval, remove_and_readd_node_during_spin)
   }
   EXPECT_GE(calls, calls_after_return + 10);
 }
+
+TEST_F(TestEventsCBGExecutorTimerRemoval, readd_node_before_callback_groups_sync)
+{
+  timer->cancel();
+  int readded_timer_calls = 0;
+  auto readded_timer = node->create_wall_timer(
+    1ms, [this, &readded_timer_calls]() {
+      if (++readded_timer_calls == 1) {
+        executor->remove_node(node);
+        executor->add_node(node);
+      }
+    });
+
+  // spin_some handles both operations in the same callback before it can sync again.
+  const auto deadline = std::chrono::steady_clock::now() + 2s;
+  while (readded_timer_calls < 2 && std::chrono::steady_clock::now() < deadline) {
+    executor->spin_some(5ms);
+    std::this_thread::sleep_for(1ms);
+  }
+  EXPECT_GE(readded_timer_calls, 2);
+}
