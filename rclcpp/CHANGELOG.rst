@@ -2,6 +2,13 @@
 Changelog for package rclcpp
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+28.1.24 (2026-12-04)
+--------------------
+* fix(scheduler): always wakeup worker threads for ready entities in reentrant groups (`#3426 <https://github.com/ros2/rclcpp/issues/3426>`_) (`#3431 <https://github.com/ros2/rclcpp/issues/3431>`_)
+* Fix EventsCBGExecutor spin_some and spin_all(0) executing only one entity (backport `#3415 <https://github.com/ros2/rclcpp/issues/3415>`_) (`#3419 <https://github.com/ros2/rclcpp/issues/3419>`_)
+* Re-key EventsCBGExecutor timers after a time jump (backport `#3344 <https://github.com/ros2/rclcpp/issues/3344>`_) (`#3403 <https://github.com/ros2/rclcpp/issues/3403>`_)
+* Contributors: mergify[bot]
+
 28.1.23 (2026-11-03)
 --------------------
 * Fix loaned message ownership transfer by returning loans via shared_ptr custom deleter (`#3280 <https://github.com/ros2/rclcpp//issues/3280>`_) (`#3378 <https://github.com/ros2/rclcpp//issues/3378>`_)

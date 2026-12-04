@@ -2,6 +2,9 @@
 Changelog for package rclcpp_components
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+28.1.24 (2026-12-04)
+--------------------
+
 28.1.23 (2026-11-03)
 --------------------
 * Destroy the executor before unloading component libraries (backport `#3319 <https://github.com/ros2/rclcpp//issues/3319>`_) (`#3365 <https://github.com/ros2/rclcpp//issues/3365>`_)
