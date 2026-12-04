@@ -2,6 +2,15 @@
 Changelog for package rclcpp_lifecycle
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+33.2.1 (2026-12-04)
+-------------------
+* Call the real fini function in tests that inject a fini error (`#3458 <https://github.com/ros2/rclcpp/issues/3458>`_)
+* Fix non-const shared_ptr callback deprecation warnings with GCC (`#3450 <https://github.com/ros2/rclcpp/issues/3450>`_)
+* test(rclcpp_lifecycle): add unit tests for LifecycleNode::create_generic_publisher (`#3396 <https://github.com/ros2/rclcpp/issues/3396>`_)
+* build: find mimick_vendor for test targets (fixes `#2306 <https://github.com/ros2/rclcpp/issues/2306>`_) (`#3413 <https://github.com/ros2/rclcpp/issues/3413>`_)
+* Remove custom ament_cppcheck usage. (`#3398 <https://github.com/ros2/rclcpp/issues/3398>`_)
+* Contributors: Aarav Anand, Chris Lalancette, Christophe Bedard, Michael Carroll
+
 33.2.0 (2026-10-30)
 -------------------
 * Fix uninitialized read in lifecycle ChangeState service (`#3359 <https://github.com/ros2/rclcpp/issues/3359>`_)
