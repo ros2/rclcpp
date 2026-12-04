@@ -2,6 +2,9 @@
 Changelog for package rclcpp_components
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+32.0.5 (2026-12-04)
+-------------------
+
 32.0.4 (2026-11-03)
 -------------------
 * Destroy the executor before unloading component libraries (`#3319 <https://github.com/ros2/rclcpp//issues/3319>`_) (`#3363 <https://github.com/ros2/rclcpp//issues/3363>`_)

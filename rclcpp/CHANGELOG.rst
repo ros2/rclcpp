@@ -2,6 +2,16 @@
 Changelog for package rclcpp
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+32.0.5 (2026-12-04)
+-------------------
+* fix: compile error when using RCLCPP\_*_STREAM_FUNCTION (backport `#3462 <https://github.com/ros2/rclcpp/issues/3462>`_) (`#3467 <https://github.com/ros2/rclcpp/issues/3467>`_)
+* fix: build RCLCPP_LOG_STREAM_EXPRESSION message if expression is true (`#3460 <https://github.com/ros2/rclcpp/issues/3460>`_) (`#3466 <https://github.com/ros2/rclcpp/issues/3466>`_)
+* Expect event callbacks only for handlers that were created (`#3461 <https://github.com/ros2/rclcpp/issues/3461>`_) (`#3465 <https://github.com/ros2/rclcpp/issues/3465>`_)
+* fix(scheduler): always wakeup worker threads for ready entities in reentrant groups (`#3426 <https://github.com/ros2/rclcpp/issues/3426>`_) (`#3433 <https://github.com/ros2/rclcpp/issues/3433>`_)
+* Fix EventsCBGExecutor spin_some and spin_all(0) executing only one entity (backport `#3415 <https://github.com/ros2/rclcpp/issues/3415>`_) (`#3421 <https://github.com/ros2/rclcpp/issues/3421>`_)
+* Re-key EventsCBGExecutor timers after a time jump (backport `#3344 <https://github.com/ros2/rclcpp/issues/3344>`_) (`#3405 <https://github.com/ros2/rclcpp/issues/3405>`_)
+* Contributors: mergify[bot]
+
 32.0.4 (2026-11-03)
 -------------------
 * Fix loaned message ownership transfer by returning loans via shared_ptr custom deleter (`#3280 <https://github.com/ros2/rclcpp//issues/3280>`_) (`#3376 <https://github.com/ros2/rclcpp//issues/3376>`_)
