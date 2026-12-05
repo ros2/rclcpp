@@ -256,6 +256,9 @@ GenericClient::stop_callbacks(typename GenericClientGoalHandle::SharedPtr goal_h
 {
   goal_handle->set_feedback_callback(typename GenericClientGoalHandle::FeedbackCallback());
   goal_handle->set_result_callback(typename GenericClientGoalHandle::ResultCallback());
+  // Release the self reference before touching goal_handles_. The result callback locks the
+  // self-reference mutex and then goal_handles_mutex_, so this must not invert that order.
+  goal_handle->release_result_self_reference();
 
   std::lock_guard<std::recursive_mutex> guard(goal_handles_mutex_);
   const GoalUUID & goal_id = goal_handle->get_goal_id();
@@ -428,11 +431,18 @@ GenericClient::make_result_aware(typename GenericClientGoalHandle::SharedPtr goa
     static_cast<char *>(goal_result_request.get()) + goal_id_offset);
   uuid->uuid = goal_handle->get_goal_id();
 
+  auto self_reference = goal_handle->arm_result_self_reference(goal_handle);
+  const GoalUUID goal_id = goal_handle->get_goal_id();
   try {
     this->send_result_request(
       std::static_pointer_cast<void>(goal_result_request),
-      [goal_handle, this](std::shared_ptr<void> response) mutable
+      [self_reference, goal_id, this](std::shared_ptr<void> response) mutable
       {
+        typename GenericClientGoalHandle::SharedPtr goal_handle = self_reference->take();
+        if (!goal_handle) {
+          this->forget_result_goal(goal_id);
+          return;
+        }
         // Wrap the response in a struct with the fields a user cares about
         WrappedResult wrapped_result;
 
@@ -466,30 +476,30 @@ GenericClient::make_result_aware(typename GenericClientGoalHandle::SharedPtr goa
         wrapped_result.result_response = response;
 
         goal_handle->set_result(wrapped_result);
-
-        // If feedback message optimization is enabled, remove goal id from feedback subscription
-        // content filter
-        if (this->enable_feedback_msg_optimization_) {
-          std::lock_guard<std::mutex> lock(
-            this->configure_feedback_sub_content_filter_mutex_);
-          if (!this->configure_feedback_subscription_filter_remove_goal_id(
-              goal_handle->get_goal_id()))
-          {
-            RCLCPP_ERROR(
-              this->get_logger(),
-              "Failed to remove goal id from feedback subscription content filter for action "
-              "generic client. Disable feedback message optimization.");
-            this->enable_feedback_msg_optimization_ = false;
-          }
-        }
-
-        std::lock_guard<std::recursive_mutex> lock(goal_handles_mutex_);
-        goal_handles_.erase(goal_handle->get_goal_id());
+        this->forget_result_goal(goal_id);
       });
   } catch (rclcpp::exceptions::RCLError & ex) {
+    goal_handle->release_result_self_reference();
     // This will cause an exception when the user tries to access the result
     goal_handle->invalidate(exceptions::UnawareGoalHandleError(ex.message));
   }
+}
+
+void
+GenericClient::forget_result_goal(const GoalUUID & goal_id)
+{
+  if (this->enable_feedback_msg_optimization_) {
+    std::lock_guard<std::mutex> lock(this->configure_feedback_sub_content_filter_mutex_);
+    if (!this->configure_feedback_subscription_filter_remove_goal_id(goal_id)) {
+      RCLCPP_ERROR(
+        this->get_logger(),
+        "Failed to remove goal id from feedback subscription content filter for action "
+        "generic client. Disable feedback message optimization.");
+      this->enable_feedback_msg_optimization_ = false;
+    }
+  }
+  std::lock_guard<std::recursive_mutex> lock(goal_handles_mutex_);
+  goal_handles_.erase(goal_id);
 }
 
 std::shared_future<typename GenericClient::CancelResponse::SharedPtr>

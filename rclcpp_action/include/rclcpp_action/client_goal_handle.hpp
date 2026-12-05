@@ -153,6 +153,35 @@ private:
   void
   set_result(const WrappedResult & wrapped_result);
 
+  /// Keeps this goal handle alive until the result arrives or the reference is released.
+  /**
+   * The result response callback captures this object instead of the goal handle.
+   * `strong` is the only extra owner, so clearing it lets the handle be destroyed while
+   * the result request is still pending.
+   */
+  struct ResultSelfReference
+  {
+    std::mutex mutex;
+    SharedPtr strong;
+    WeakPtr weak;
+
+    SharedPtr take()
+    {
+      std::lock_guard<std::mutex> guard(mutex);
+      SharedPtr goal_handle = std::move(strong);
+      if (!goal_handle) {
+        goal_handle = weak.lock();
+      }
+      return goal_handle;
+    }
+  };
+
+  std::shared_ptr<ResultSelfReference>
+  arm_result_self_reference(SharedPtr self);
+
+  void
+  release_result_self_reference();
+
   void
   invalidate(const exceptions::UnawareGoalHandleError & ex);
 
@@ -169,6 +198,7 @@ private:
 
   FeedbackCallback feedback_callback_{nullptr};
   ResultCallback result_callback_{nullptr};
+  std::shared_ptr<ResultSelfReference> result_self_reference_;
   int8_t status_{GoalStatus::STATUS_ACCEPTED};
 
   std::recursive_mutex handle_mutex_;

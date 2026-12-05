@@ -164,12 +164,11 @@ public:
    * the shared pointer to the goal handle will not cancel the goal. In order to cancel it, you must explicitly
    * call async_cancel_goal.
    *
-   * WARNING this method has inconsistent behaviour and a memory leak bug.
-   * If you set the result callback in @param options, the handle will be self referencing, and you will receive
-   * callbacks even though you do not hold a reference to the shared pointer. In this case, the self reference will
-   * be deleted if the result callback was received. If there is no result callback, there will be a memory leak.
-   *
-   * To prevent the memory leak, you may call stop_callbacks() explicit. This will delete the self reference.
+   * If a result callback is set, the goal handle keeps itself alive so that callback can still run
+   * after you drop the returned shared pointer. Feedback-only goals do not: they stop receiving
+   * callbacks once you drop the handle. The self reference is released when the result is received
+   * or when stop_callbacks() is called. If neither happens, the handle stays alive until the
+   * action client is destroyed.
    *
    * \param[in] goal The goal request.
    * \param[in] options Options for sending the goal request. Contains references to callbacks for
@@ -338,6 +337,8 @@ public:
   /// Stops the callbacks for the goal in a thread safe way
   /**
    * This will NOT cancel the goal, it will only stop the callbacks.
+   * It also releases the self reference taken when a result callback was registered, so the goal
+   * handle can be destroyed while the result is still pending.
    *
    * After the call to this function, it is guaranteed that there
    * will be no more callbacks from the goal. This is not guaranteed
@@ -350,6 +351,9 @@ public:
   {
     goal_handle->set_feedback_callback(typename GoalHandle::FeedbackCallback());
     goal_handle->set_result_callback(typename GoalHandle::ResultCallback());
+    // Release the self reference before touching goal_handles_. The result callback locks the
+    // self-reference mutex and then goal_handles_mutex_, so this must not invert that order.
+    goal_handle->release_result_self_reference();
 
     std::lock_guard<std::recursive_mutex> guard(goal_handles_mutex_);
     const GoalUUID & goal_id = goal_handle->get_goal_id();
@@ -539,11 +543,18 @@ private:
     using GoalResultRequest = typename ActionT::Impl::GetResultService::Request;
     auto goal_result_request = std::make_shared<GoalResultRequest>();
     goal_result_request->goal_id.uuid = goal_handle->get_goal_id();
+    auto self_reference = goal_handle->arm_result_self_reference(goal_handle);
+    const GoalUUID goal_id = goal_handle->get_goal_id();
     try {
       this->send_result_request(
         std::static_pointer_cast<void>(goal_result_request),
-        [goal_handle, this](std::shared_ptr<void> response) mutable
+        [self_reference, goal_id, this](std::shared_ptr<void> response) mutable
         {
+          typename GoalHandle::SharedPtr goal_handle = self_reference->take();
+          if (!goal_handle) {
+            this->forget_result_goal(goal_id);
+            return;
+          }
           // Wrap the response in a struct with the fields a user cares about
           WrappedResult wrapped_result;
           using GoalResultResponse = typename ActionT::Impl::GetResultService::Response;
@@ -553,29 +564,32 @@ private:
           wrapped_result.goal_id = goal_handle->get_goal_id();
           wrapped_result.code = static_cast<ResultCode>(result_response->status);
           goal_handle->set_result(wrapped_result);
-
-          // If feedback message optimization is enabled, remove goal id from feedback subscription
-          // content filter
-          if (this->enable_feedback_msg_optimization_) {
-            std::lock_guard<std::mutex> lock(
-              this->configure_feedback_sub_content_filter_mutex_);
-            if (!this->configure_feedback_subscription_filter_remove_goal_id(
-                goal_handle->get_goal_id()))
-            {
-              RCLCPP_ERROR(
-                this->get_logger(),
-                "Failed to remove goal id from feedback subscription content filter for action "
-                "client. Disable feedback message optimization.");
-              this->enable_feedback_msg_optimization_ = false;
-            }
-          }
-          std::lock_guard<std::recursive_mutex> lock(goal_handles_mutex_);
-          goal_handles_.erase(goal_handle->get_goal_id());
+          this->forget_result_goal(goal_id);
         });
     } catch (rclcpp::exceptions::RCLError & ex) {
+      goal_handle->release_result_self_reference();
       // This will cause an exception when the user tries to access the result
       goal_handle->invalidate(exceptions::UnawareGoalHandleError(ex.message));
     }
+  }
+
+  /// \internal
+  /// Remove feedback-filter and goal-handle bookkeeping for a finished or abandoned goal.
+  void
+  forget_result_goal(const GoalUUID & goal_id)
+  {
+    if (this->enable_feedback_msg_optimization_) {
+      std::lock_guard<std::mutex> lock(this->configure_feedback_sub_content_filter_mutex_);
+      if (!this->configure_feedback_subscription_filter_remove_goal_id(goal_id)) {
+        RCLCPP_ERROR(
+          this->get_logger(),
+          "Failed to remove goal id from feedback subscription content filter for action "
+          "client. Disable feedback message optimization.");
+        this->enable_feedback_msg_optimization_ = false;
+      }
+    }
+    std::lock_guard<std::recursive_mutex> lock(goal_handles_mutex_);
+    goal_handles_.erase(goal_id);
   }
 
   /// \internal

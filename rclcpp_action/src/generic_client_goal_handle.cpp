@@ -34,6 +34,32 @@ GenericClientGoalHandle::GenericClientGoalHandle(
 GenericClientGoalHandle::~GenericClientGoalHandle()
 {}
 
+std::shared_ptr<GenericClientGoalHandle::ResultSelfReference>
+GenericClientGoalHandle::arm_result_self_reference(SharedPtr self)
+{
+  auto reference = std::make_shared<ResultSelfReference>();
+  reference->strong = self;
+  reference->weak = self;
+  std::lock_guard<std::recursive_mutex> guard(handle_mutex_);
+  result_self_reference_ = reference;
+  return reference;
+}
+
+void
+GenericClientGoalHandle::release_result_self_reference()
+{
+  std::shared_ptr<ResultSelfReference> reference;
+  {
+    std::lock_guard<std::recursive_mutex> guard(handle_mutex_);
+    reference = result_self_reference_;
+  }
+  if (!reference) {
+    return;
+  }
+  std::lock_guard<std::mutex> guard(reference->mutex);
+  reference->strong.reset();
+}
+
 const GoalUUID &
 GenericClientGoalHandle::get_goal_id() const
 {
