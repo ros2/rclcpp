@@ -473,11 +473,30 @@ TEST_F(TestParameterClient, sync_parameter_get_parameters) {
     // even if the parameter is not initialized in the node
     std::vector<std::string> names{"baz"};
     std::vector<rclcpp::Parameter> parameters = synchronous_client->get_parameters(names, 10s);
-    ASSERT_EQ(0u, parameters.size());
+    ASSERT_EQ(1u, parameters.size());
+    ASSERT_EQ("baz", parameters[0].get_name());
+    ASSERT_EQ(rclcpp::ParameterType::PARAMETER_NOT_SET, parameters[0].get_type());
+  }
+
+  {
+    // an uninitialized parameter does not hide the others
+    std::vector<std::string> names{"foo", "baz", "bar"};
+    std::vector<rclcpp::Parameter> parameters = synchronous_client->get_parameters(names, 10s);
+    ASSERT_EQ(3u, parameters.size());
+    ASSERT_EQ(4, parameters[0].as_int());
+    ASSERT_EQ("baz", parameters[1].get_name());
+    ASSERT_EQ(rclcpp::ParameterType::PARAMETER_NOT_SET, parameters[1].get_type());
+    ASSERT_EQ("this is bar", parameters[2].as_string());
   }
 
   {
     std::vector<std::string> names{"none", "foo", "bar"};
+    std::vector<rclcpp::Parameter> parameters = synchronous_client->get_parameters(names, 10s);
+    ASSERT_EQ(0u, parameters.size());
+  }
+
+  {
+    std::vector<std::string> names{"foo", "baz", "none"};
     std::vector<rclcpp::Parameter> parameters = synchronous_client->get_parameters(names, 10s);
     ASSERT_EQ(0u, parameters.size());
   }
@@ -529,7 +548,20 @@ TEST_F(TestParameterClient, sync_parameter_get_parameters_allow_undeclared) {
     // even if the parameter is not initialized in the node
     std::vector<std::string> names{"baz"};
     std::vector<rclcpp::Parameter> parameters = synchronous_client->get_parameters(names, 10s);
-    ASSERT_EQ(0u, parameters.size());
+    ASSERT_EQ(1u, parameters.size());
+    ASSERT_EQ("baz", parameters[0].get_name());
+    ASSERT_EQ(rclcpp::ParameterType::PARAMETER_NOT_SET, parameters[0].get_type());
+  }
+
+  {
+    // an uninitialized parameter does not hide the others
+    std::vector<std::string> names{"foo", "baz", "bar"};
+    std::vector<rclcpp::Parameter> parameters = synchronous_client->get_parameters(names, 10s);
+    ASSERT_EQ(3u, parameters.size());
+    ASSERT_EQ(4, parameters[0].as_int());
+    ASSERT_EQ("baz", parameters[1].get_name());
+    ASSERT_EQ(rclcpp::ParameterType::PARAMETER_NOT_SET, parameters[1].get_type());
+    ASSERT_EQ("this is bar", parameters[2].as_string());
   }
 
   {

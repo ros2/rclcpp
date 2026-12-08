@@ -49,8 +49,21 @@ ParameterService::ParameterService(
         }
       } catch (const rclcpp::exceptions::ParameterNotDeclaredException & ex) {
         RCLCPP_WARN(rclcpp::get_logger("rclcpp"), "Failed to get parameters: %s", ex.what());
-      } catch (const rclcpp::exceptions::ParameterUninitializedException & ex) {
-        RCLCPP_WARN(rclcpp::get_logger("rclcpp"), "Failed to get parameters: %s", ex.what());
+      } catch (const rclcpp::exceptions::ParameterUninitializedException &) {
+        // The reply has one value per name, PARAMETER_NOT_SET for one that has no value yet.
+        // Ask name by name so that the others are still returned.
+        response->values.clear();
+        for (const auto & name : request->names) {
+          try {
+            response->values.push_back(node_params->get_parameter(name).get_value_message());
+          } catch (const rclcpp::exceptions::ParameterUninitializedException &) {
+            response->values.emplace_back();
+          } catch (const rclcpp::exceptions::ParameterNotDeclaredException & ex) {
+            RCLCPP_WARN(rclcpp::get_logger("rclcpp"), "Failed to get parameters: %s", ex.what());
+            response->values.clear();
+            return;
+          }
+        }
       }
     },
     qos_profile, nullptr);
