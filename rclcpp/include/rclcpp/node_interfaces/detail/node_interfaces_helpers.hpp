@@ -20,7 +20,6 @@
 #include <type_traits>
 #include <utility>
 
-#include "rclcpp/visibility_control.hpp"
 
 namespace rclcpp
 {
@@ -196,6 +195,12 @@ init_tuple(NodeT & n)
  \
     std::shared_ptr<NodeInterfaceType> \
     get_node_ ## NodeInterfaceName ## _interface() \
+    { \
+      return StorageClassT::template get<NodeInterfaceType>(); \
+    } \
+ \
+    std::shared_ptr<const NodeInterfaceType> \
+    get_node_ ## NodeInterfaceName ## _interface() const \
     { \
       return StorageClassT::template get<NodeInterfaceType>(); \
     } \

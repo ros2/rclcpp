@@ -79,9 +79,10 @@ NodeParameters::NodeParameters(
   bool automatically_declare_parameters_from_overrides)
 : allow_undeclared_(allow_undeclared_parameters),
   events_publisher_(nullptr),
-  node_logging_(node_logging),
   node_clock_(node_clock)
 {
+  // node_logging is unused; the parameter is kept for API compatibility.
+  (void)node_logging;
   using MessageT = rcl_interfaces::msg::ParameterEvent;
   using PublisherT = rclcpp::Publisher<MessageT>;
   using AllocatorT = std::allocator<void>;
@@ -180,6 +181,9 @@ RCLCPP_LOCAL
 bool
 __are_doubles_equal(double x, double y, double ulp = 100.0)
 {
+  if (!std::isfinite(x) || !std::isfinite(y)) {
+    return x == y;
+  }
   return std::abs(x - y) <= std::numeric_limits<double>::epsilon() * std::abs(x + y) * ulp;
 }
 
@@ -190,6 +194,54 @@ format_range_reason(const std::string & name, const char * range_type)
   std::ostringstream ss;
   ss << "Parameter {" << name << "} doesn't comply with " << range_type << " range.";
   return ss.str();
+}
+
+static
+std::string
+format_range_type_reason(
+  const std::string & name,
+  const char * range_type,
+  rclcpp::ParameterType parameter_type)
+{
+  std::ostringstream ss;
+  ss << "Parameter {" << name << "} of type {" << rclcpp::to_string(parameter_type) <<
+    "} cannot use " << range_type << " range constraints.";
+  return ss.str();
+}
+
+RCLCPP_LOCAL
+rcl_interfaces::msg::SetParametersResult
+__check_parameter_type_supports_range(
+  const rcl_interfaces::msg::ParameterDescriptor & descriptor,
+  rclcpp::ParameterType parameter_type)
+{
+  rcl_interfaces::msg::SetParametersResult result;
+  result.successful = true;
+
+  if (parameter_type == rclcpp::PARAMETER_NOT_SET) {
+    return result;
+  }
+
+  if (
+    !descriptor.integer_range.empty() &&
+    parameter_type != rclcpp::PARAMETER_INTEGER &&
+    parameter_type != rclcpp::PARAMETER_INTEGER_ARRAY)
+  {
+    result.successful = false;
+    result.reason = format_range_type_reason(descriptor.name, "integer", parameter_type);
+    return result;
+  }
+
+  if (
+    !descriptor.floating_point_range.empty() &&
+    parameter_type != rclcpp::PARAMETER_DOUBLE &&
+    parameter_type != rclcpp::PARAMETER_DOUBLE_ARRAY)
+  {
+    result.successful = false;
+    result.reason = format_range_type_reason(descriptor.name, "floating point", parameter_type);
+  }
+
+  return result;
 }
 
 RCLCPP_LOCAL
@@ -234,7 +286,7 @@ __check_double_range(
   {
     return result;
   }
-  if ((value < fp_range.from_value) || (value > fp_range.to_value)) {
+  if (!(value >= fp_range.from_value && value <= fp_range.to_value)) {
     result.successful = false;
     result.reason = format_range_reason(descriptor.name, "floating point");
     return result;
@@ -257,8 +309,11 @@ __check_parameter_value_in_range(
   const rcl_interfaces::msg::ParameterDescriptor & descriptor,
   const rclcpp::ParameterValue & value)
 {
-  rcl_interfaces::msg::SetParametersResult result;
-  result.successful = true;
+  auto result = __check_parameter_type_supports_range(descriptor, value.get_type());
+  if (!result.successful) {
+    return result;
+  }
+
   if (!descriptor.integer_range.empty() && value.get_type() == rclcpp::PARAMETER_INTEGER) {
     result = __check_integer_range(descriptor, value.get<int64_t>());
     return result;
@@ -463,19 +518,16 @@ __set_parameters_atomically_common(
   if (!result.successful) {
     return result;
   }
-  // If accepted, actually set the values.
-  if (result.successful) {
-    for (size_t i = 0; i < parameters.size(); ++i) {
-      const std::string & name = parameters[i].get_name();
-      parameter_infos[name].descriptor.name = parameters[i].get_name();
-      parameter_infos[name].descriptor.type = parameters[i].get_type();
-      parameter_infos[name].value = parameters[i].get_parameter_value();
-    }
-    // Call the user post set parameter callback
-    __call_post_set_parameters_callbacks(parameters, post_set_callback_container);
+  // Accepted, actually set the values.
+  for (size_t i = 0; i < parameters.size(); ++i) {
+    const std::string & name = parameters[i].get_name();
+    parameter_infos[name].descriptor.name = parameters[i].get_name();
+    parameter_infos[name].descriptor.type = parameters[i].get_type();
+    parameter_infos[name].value = parameters[i].get_parameter_value();
   }
+  // Call the user post set parameter callback
+  __call_post_set_parameters_callbacks(parameters, post_set_callback_container);
 
-  // Either way, return the result.
   return result;
 }
 
@@ -505,6 +557,17 @@ __declare_parameter_common(
 
   // If there is no initial value, then skip initialization
   if (initial_value->get_type() == rclcpp::PARAMETER_NOT_SET) {
+    rcl_interfaces::msg::SetParametersResult result;
+    if (!parameter_descriptor.dynamic_typing) {
+      auto descriptor = parameter_descriptor;
+      descriptor.name = name;
+      result = __check_parameter_type_supports_range(
+        descriptor, static_cast<rclcpp::ParameterType>(descriptor.type));
+      if (!result.successful) {
+        return result;
+      }
+    }
+
     // Add declared parameters to storage (without a value)
     parameter_infos[name].descriptor.name = name;
     if (parameter_descriptor.dynamic_typing) {
@@ -513,7 +576,6 @@ __declare_parameter_common(
       parameter_infos[name].descriptor.type = parameter_descriptor.type;
     }
     parameters_out[name] = parameter_infos.at(name);
-    rcl_interfaces::msg::SetParametersResult result;
     result.successful = true;
     return result;
   }

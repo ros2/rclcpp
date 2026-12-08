@@ -14,12 +14,15 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <string>
 #include <utility>
 
 #include "rclcpp/any_subscription_callback.hpp"
+#include "rclcpp/detail/subscription_callback_type_helper.hpp"
+#include "rclcpp/subscription_options.hpp"
 #include "test_msgs/msg/empty.hpp"
 
 // Type adapter to be used in tests.
@@ -81,6 +84,64 @@ protected:
   rclcpp::MessageInfo message_info_;
 };
 
+struct DeprecatedSubscriptionCallbackHelper
+{
+  void callback(const test_msgs::msg::Empty::SharedPtr) {}
+  void const_callback(const test_msgs::msg::Empty::ConstSharedPtr) {}
+};
+
+TEST(TestDeprecatedSubscriptionCallback, deprecated_subscription_callback) {
+  using rclcpp::detail::deprecated_subscription_callback;
+  using test_msgs::msg::Empty;
+
+  // Deprecated: std::shared_ptr to a non-const message, with or without rclcpp::MessageInfo
+  auto shared_ptr = [](std::shared_ptr<Empty>) {};
+  auto shared_ptr_info = [](std::shared_ptr<Empty>, const rclcpp::MessageInfo &) {};
+  auto serialized = [](std::shared_ptr<rclcpp::SerializedMessage>) {};
+  auto serialized_info =
+    [](std::shared_ptr<rclcpp::SerializedMessage>, const rclcpp::MessageInfo &) {};
+  auto custom = [](std::shared_ptr<MyEmpty>) {};
+  DeprecatedSubscriptionCallbackHelper helper;
+  auto bind = std::bind(
+    &DeprecatedSubscriptionCallbackHelper::callback, &helper, std::placeholders::_1);
+  static_assert(deprecated_subscription_callback<decltype(shared_ptr), Empty>);
+  static_assert(deprecated_subscription_callback<decltype(shared_ptr) &, Empty>);
+  static_assert(deprecated_subscription_callback<decltype(shared_ptr_info), Empty>);
+  static_assert(deprecated_subscription_callback<decltype(serialized), Empty>);
+  static_assert(deprecated_subscription_callback<decltype(serialized_info), Empty>);
+  static_assert(deprecated_subscription_callback<decltype(bind), Empty>);
+  static_assert(deprecated_subscription_callback<void (*)(std::shared_ptr<Empty>), Empty>);
+  static_assert(
+    deprecated_subscription_callback<std::function<void(std::shared_ptr<Empty>)>, Empty>);
+  static_assert(deprecated_subscription_callback<decltype(custom), MyTA>);
+  static_assert(deprecated_subscription_callback<decltype(shared_ptr), MyTA>);
+  static_assert(deprecated_subscription_callback<decltype(serialized), rclcpp::SerializedMessage>);
+
+  // Not deprecated
+  auto const_shared_ptr = [](std::shared_ptr<const Empty>) {};
+  auto const_shared_ptr_info = [](std::shared_ptr<const Empty>, const rclcpp::MessageInfo &) {};
+  auto const_ref = [](const Empty &) {};
+  auto unique_ptr = [](std::unique_ptr<Empty>) {};
+  auto const_ref_shared_const_ptr = [](const std::shared_ptr<const Empty> &) {};
+  auto const_serialized = [](std::shared_ptr<const rclcpp::SerializedMessage>) {};
+  auto const_custom = [](std::shared_ptr<const MyEmpty>) {};
+  auto const_bind = std::bind(
+    &DeprecatedSubscriptionCallbackHelper::const_callback, &helper, std::placeholders::_1);
+  static_assert(!deprecated_subscription_callback<decltype(const_shared_ptr), Empty>);
+  static_assert(!deprecated_subscription_callback<decltype(const_shared_ptr_info), Empty>);
+  static_assert(!deprecated_subscription_callback<decltype(const_ref), Empty>);
+  static_assert(!deprecated_subscription_callback<decltype(unique_ptr), Empty>);
+  static_assert(!deprecated_subscription_callback<decltype(const_ref_shared_const_ptr), Empty>);
+  static_assert(!deprecated_subscription_callback<decltype(const_serialized), Empty>);
+  static_assert(!deprecated_subscription_callback<decltype(const_bind), Empty>);
+  static_assert(!deprecated_subscription_callback<decltype(const_custom), MyTA>);
+  static_assert(!deprecated_subscription_callback<decltype(const_shared_ptr), MyTA>);
+
+  // Not callable, e.g., when checking an overload that does not match the call
+  static_assert(!deprecated_subscription_callback<int, Empty>);
+  static_assert(!deprecated_subscription_callback<const rclcpp::SubscriptionOptions &, Empty>);
+}
+
 TEST_F(TestAnySubscriptionCallback, construct_destruct) {
   // Default constructor.
   rclcpp::AnySubscriptionCallback<test_msgs::msg::Empty> asc1;
@@ -94,15 +155,6 @@ TEST_F(TestAnySubscriptionCallback, is_serialized_message_callback) {
   {
     rclcpp::AnySubscriptionCallback<test_msgs::msg::Empty> asc;
     asc.set([](const rclcpp::SerializedMessage &) {});
-    EXPECT_TRUE(asc.is_serialized_message_callback());
-    EXPECT_NO_THROW(
-      asc.dispatch(
-        std::make_shared<rclcpp::SerializedMessage>(),
-        rclcpp::MessageInfo{}));
-  }
-  {
-    rclcpp::AnySubscriptionCallback<test_msgs::msg::Empty> asc;
-    asc.set([](const rclcpp::SerializedMessage &, const rclcpp::MessageInfo &) {});
     EXPECT_TRUE(asc.is_serialized_message_callback());
     EXPECT_NO_THROW(
       asc.dispatch(
@@ -175,24 +227,6 @@ TEST_F(TestAnySubscriptionCallback, is_serialized_message_callback) {
         std::make_shared<rclcpp::SerializedMessage>(),
         rclcpp::MessageInfo{}));
   }
-  {
-    rclcpp::AnySubscriptionCallback<test_msgs::msg::Empty> asc;
-    asc.set([](std::shared_ptr<rclcpp::SerializedMessage>) {});
-    EXPECT_TRUE(asc.is_serialized_message_callback());
-    EXPECT_NO_THROW(
-      asc.dispatch(
-        std::make_shared<rclcpp::SerializedMessage>(),
-        rclcpp::MessageInfo{}));
-  }
-  {
-    rclcpp::AnySubscriptionCallback<test_msgs::msg::Empty> asc;
-    asc.set([](std::shared_ptr<rclcpp::SerializedMessage>, const rclcpp::MessageInfo &) {});
-    EXPECT_TRUE(asc.is_serialized_message_callback());
-    EXPECT_NO_THROW(
-      asc.dispatch(
-        std::make_shared<rclcpp::SerializedMessage>(),
-        rclcpp::MessageInfo{}));
-  }
 }
 
 TEST_F(TestAnySubscriptionCallback, unset_dispatch_throw) {
@@ -205,6 +239,126 @@ TEST_F(TestAnySubscriptionCallback, unset_dispatch_throw) {
   EXPECT_THROW(
     any_subscription_callback_.dispatch_intra_process(get_unique_ptr_msg(), message_info_),
     std::runtime_error);
+}
+
+//
+// Testing disable and enable callbacks
+//
+TEST_F(TestAnySubscriptionCallback, disable_enable_callbacks) {
+  std::atomic<int> callback_count{0};
+
+  rclcpp::AnySubscriptionCallback<test_msgs::msg::Empty> asc;
+  asc.set([&callback_count](const test_msgs::msg::Empty &) {
+      ++callback_count;
+  });
+
+  // Callback should work initially
+  asc.dispatch(msg_shared_ptr_, message_info_);
+  EXPECT_EQ(1, callback_count.load());
+
+  // Disable and verify callback is not called
+  asc.disable();
+  asc.dispatch(msg_shared_ptr_, message_info_);
+  EXPECT_EQ(1, callback_count.load());  // Count should not increase
+
+  // Enable and verify callback works again
+  asc.enable();
+  asc.dispatch(msg_shared_ptr_, message_info_);
+  EXPECT_EQ(2, callback_count.load());
+}
+
+TEST_F(TestAnySubscriptionCallback, disable_enable_callbacks_intra_process) {
+  std::atomic<int> callback_count{0};
+
+  rclcpp::AnySubscriptionCallback<test_msgs::msg::Empty> asc;
+  asc.set([&callback_count](std::shared_ptr<const test_msgs::msg::Empty>) {
+      ++callback_count;
+  });
+
+  // Callback should work initially
+  asc.dispatch_intra_process(msg_shared_ptr_, message_info_);
+  EXPECT_EQ(1, callback_count.load());
+
+  // Disable and verify callback is not called
+  asc.disable();
+  asc.dispatch_intra_process(msg_shared_ptr_, message_info_);
+  EXPECT_EQ(1, callback_count.load());
+
+  // Enable and verify callback works again
+  asc.enable();
+  asc.dispatch_intra_process(msg_shared_ptr_, message_info_);
+  EXPECT_EQ(2, callback_count.load());
+}
+
+TEST_F(TestAnySubscriptionCallback, disable_enable_callbacks_unique_ptr) {
+  std::atomic<int> callback_count{0};
+
+  rclcpp::AnySubscriptionCallback<test_msgs::msg::Empty> asc;
+  asc.set([&callback_count](std::unique_ptr<test_msgs::msg::Empty>) {
+      ++callback_count;
+  });
+
+  // Callback should work initially
+  asc.dispatch_intra_process(get_unique_ptr_msg(), message_info_);
+  EXPECT_EQ(1, callback_count.load());
+
+  // Disable and verify callback is not called
+  asc.disable();
+  asc.dispatch_intra_process(get_unique_ptr_msg(), message_info_);
+  EXPECT_EQ(1, callback_count.load());
+
+  // Enable and verify callback works again
+  asc.enable();
+  asc.dispatch_intra_process(get_unique_ptr_msg(), message_info_);
+  EXPECT_EQ(2, callback_count.load());
+}
+
+TEST_F(TestAnySubscriptionCallback, disable_enable_serialized_message) {
+  std::atomic<int> callback_count{0};
+
+  rclcpp::AnySubscriptionCallback<test_msgs::msg::Empty> asc;
+  asc.set([&callback_count](const rclcpp::SerializedMessage &) {
+      ++callback_count;
+  });
+
+  auto serialized_msg = std::make_shared<rclcpp::SerializedMessage>();
+
+  // Callback should work initially
+  asc.dispatch(serialized_msg, message_info_);
+  EXPECT_EQ(1, callback_count.load());
+
+  // Disable and verify callback is not called
+  asc.disable();
+  asc.dispatch(serialized_msg, message_info_);
+  EXPECT_EQ(1, callback_count.load());
+
+  // Enable and verify callback works again
+  asc.enable();
+  asc.dispatch(serialized_msg, message_info_);
+  EXPECT_EQ(2, callback_count.load());
+}
+
+TEST_F(TestAnySubscriptionCallbackTA, disable_enable_callbacks_type_adapter) {
+  std::atomic<int> callback_count{0};
+
+  rclcpp::AnySubscriptionCallback<MyTA> asc;
+  asc.set([&callback_count](const MyEmpty &) {
+      ++callback_count;
+  });
+
+  // Callback should work initially
+  asc.dispatch_intra_process(msg_shared_ptr_, message_info_);
+  EXPECT_EQ(1, callback_count.load());
+
+  // Disable and verify callback is not called
+  asc.disable();
+  asc.dispatch_intra_process(msg_shared_ptr_, message_info_);
+  EXPECT_EQ(1, callback_count.load());
+
+  // Enable and verify callback works again
+  asc.enable();
+  asc.dispatch_intra_process(msg_shared_ptr_, message_info_);
+  EXPECT_EQ(2, callback_count.load());
 }
 
 //

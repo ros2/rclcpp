@@ -14,16 +14,19 @@
 
 #include "rclcpp/generic_service.hpp"
 
+#include "rclcpp/exceptions.hpp"
+#include "rclcpp/logging.hpp"
+
 namespace rclcpp
 {
 GenericService::GenericService(
-  std::shared_ptr<rcl_node_t> node_handle,
+  const std::shared_ptr<rcl_node_t> & node_handle,
   const std::string & service_name,
   const std::string & service_type,
   GenericServiceCallback any_callback,
   rcl_service_options_t & service_options)
 : ServiceBase(node_handle),
-  any_callback_(any_callback)
+  any_callback_(std::move(any_callback))
 {
   const rosidl_service_type_support_t * service_ts;
   try {
@@ -98,7 +101,7 @@ GenericService::GenericService(
 
 bool
 GenericService::take_request(
-  SharedRequest request_out,
+  SharedRequest & request_out,
   rmw_request_id_t & request_id_out)
 {
   request_out = create_request();
@@ -112,9 +115,11 @@ GenericService::create_request()
   request_members_->init_function(request, rosidl_runtime_cpp::MessageInitialization::ZERO);
   return std::shared_ptr<void>(
     request,
-    [this](void * p)
+    // Don't capture this: the object can outlive the service. ts_lib keeps the
+    // type support library loaded until fini_function runs.
+    [members = request_members_, ts_lib = ts_lib_](void * p)
     {
-      request_members_->fini_function(p);
+      members->fini_function(p);
       delete[] reinterpret_cast<uint8_t *>(p);
     });
 }
@@ -126,9 +131,11 @@ GenericService::create_response()
   response_members_->init_function(response, rosidl_runtime_cpp::MessageInitialization::ZERO);
   return std::shared_ptr<void>(
     response,
-    [this](void * p)
+    // Don't capture this: the object can outlive the service. ts_lib keeps the
+    // type support library loaded until fini_function runs.
+    [members = response_members_, ts_lib = ts_lib_](void * p)
     {
-      response_members_->fini_function(p);
+      members->fini_function(p);
       delete[] reinterpret_cast<uint8_t *>(p);
     });
 }
@@ -141,8 +148,8 @@ GenericService::create_request_header()
 
 void
 GenericService::handle_request(
-  std::shared_ptr<rmw_request_id_t> request_header,
-  std::shared_ptr<void> request)
+  const std::shared_ptr<rmw_request_id_t> & request_header,
+  const std::shared_ptr<void> & request)
 {
   auto response = any_callback_.dispatch(
     this->shared_from_this(), request_header, request, create_response());
@@ -152,7 +159,7 @@ GenericService::handle_request(
 }
 
 void
-GenericService::send_response(rmw_request_id_t & req_id, SharedResponse & response)
+GenericService::send_response(rmw_request_id_t & req_id, const SharedResponse & response)
 {
   rcl_ret_t ret = rcl_send_response(get_service_handle().get(), &req_id, response.get());
 

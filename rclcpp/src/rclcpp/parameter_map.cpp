@@ -18,6 +18,7 @@
 
 #include "rcpputils/find_and_replace.hpp"
 #include "rcpputils/scope_exit.hpp"
+#include "rcl_yaml_param_parser/parser.h"
 #include "rclcpp/parameter_map.hpp"
 
 using rclcpp::exceptions::InvalidParametersException;
@@ -81,7 +82,15 @@ rclcpp::parameter_map_from(const rcl_params_t * const c_params, const char * nod
         throw InvalidParametersException(message);
       }
       const rcl_variant_t * const c_param_value = &(c_params_node->parameter_values[p]);
-      params_node.emplace_back(c_param_name, parameter_value_from(c_param_value));
+      ParameterValue value;
+      try {
+        value = parameter_value_from(c_param_value);
+      } catch (const InvalidParameterValueException & e) {
+        throw InvalidParameterValueException(
+          std::string("parameter_value_from failed for parameter '") +
+          c_param_name + "': " + e.what());
+      }
+      params_node.emplace_back(c_param_name, value);
     }
   }
 
@@ -144,7 +153,9 @@ rclcpp::parameter_value_from(const rcl_variant_t * const c_param_value)
     return ParameterValue(strings);
   }
 
-  throw InvalidParameterValueException("No parameter value set");
+  throw InvalidParameterValueException(
+        "Invalid parameter value: rcl parameter structure"
+        "Contains no value");
 }
 
 ParameterMap
@@ -165,7 +176,6 @@ std::vector<rclcpp::Parameter>
 rclcpp::parameters_from_map(const ParameterMap & parameter_map, const char * node_fqn)
 {
   std::vector<rclcpp::Parameter> parameters;
-  std::string node_name_old;
   for (auto & [node_name, node_parameters] : parameter_map) {
     if (node_fqn && !is_node_name_matched(node_name, node_fqn)) {
       // No need to parse the items because the user just care about node_fqn

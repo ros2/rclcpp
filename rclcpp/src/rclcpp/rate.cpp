@@ -21,7 +21,7 @@ namespace rclcpp
 {
 
 Rate::Rate(
-  const double rate, Clock::SharedPtr clock)
+  const double rate, const Clock::SharedPtr & clock)
 : clock_(clock), period_(0, 0), last_interval_(clock_->now())
 {
   if (rate <= 0.0) {
@@ -31,7 +31,7 @@ Rate::Rate(
 }
 
 Rate::Rate(
-  const Duration & period, Clock::SharedPtr clock)
+  const Duration & period, const Clock::SharedPtr & clock)
 : clock_(clock), period_(period), last_interval_(clock_->now())
 {
   if (period <= Duration(0, 0)) {
@@ -52,7 +52,7 @@ Rate::sleep()
     next_interval = now + period_;
   }
   // Update the interval
-  last_interval_ += period_;
+  last_interval_ = next_interval;
   // If the time_to_sleep is negative or zero, don't sleep
   if (next_interval <= now) {
     // If an entire cycle was missed then reset next interval.
@@ -67,7 +67,13 @@ Rate::sleep()
   // Calculate the time to sleep
   auto time_to_sleep = next_interval - now;
   // Sleep (will get interrupted by ctrl-c, may not sleep full time)
-  clock_->sleep_for(time_to_sleep);
+  try {
+    // If the context is invalid, an exception will be thrown.
+    clock_->sleep_for(time_to_sleep);
+  } catch (const std::runtime_error & e) {
+    // If it didn't sleep the full time, return false
+    return false;
+  }
   return true;
 }
 

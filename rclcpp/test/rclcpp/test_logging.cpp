@@ -124,6 +124,20 @@ TEST_F(TestLoggingMacros, test_logging_stream) {
   EXPECT_EQ("message 5", g_last_log_event.message);
 }
 
+TEST_F(TestLoggingMacros, test_logging_format) {
+  for (std::string i : {"one", "two", "three"}) {
+    RCLCPP_DEBUG_FMT(g_logger, "message {}", i);
+  }
+  EXPECT_EQ(3u, g_log_calls);
+  EXPECT_EQ("message three", g_last_log_event.message);
+
+  RCLCPP_DEBUG_FMT(g_logger, "{}th message", 4);
+  EXPECT_EQ("4th message", g_last_log_event.message);
+
+  RCLCPP_DEBUG_FMT(g_logger, "{1} {0}", 5, "message");
+  EXPECT_EQ("message 5", g_last_log_event.message);
+}
+
 TEST_F(TestLoggingMacros, test_logging_once) {
   for (int i : {1, 2, 3}) {
     RCLCPP_INFO_ONCE(g_logger, "message %d", i);
@@ -166,6 +180,34 @@ TEST_F(TestLoggingMacros, test_logging_function) {
   }
   EXPECT_EQ(4u, g_log_calls);
   EXPECT_EQ("message 5", g_last_log_event.message);
+}
+
+TEST_F(TestLoggingMacros, test_logging_stream_function) {
+  for (int i : {1, 2, 3, 4, 5, 6}) {
+    g_counter = i;
+    RCLCPP_DEBUG_STREAM_FUNCTION(g_logger, &mod3, "debug message " << i);
+    RCLCPP_INFO_STREAM_FUNCTION(g_logger, &mod3, "info message " << i);
+    RCLCPP_WARN_STREAM_FUNCTION(g_logger, &mod3, "warn message " << i);
+    RCLCPP_ERROR_STREAM_FUNCTION(g_logger, &mod3, "error message " << i);
+    RCLCPP_FATAL_STREAM_FUNCTION(g_logger, &mod3, "fatal message " << i);
+  }
+  EXPECT_EQ(20u, g_log_calls);
+  EXPECT_EQ(RCUTILS_LOG_SEVERITY_FATAL, g_last_log_event.level);
+  EXPECT_EQ("fatal message 5", g_last_log_event.message);
+}
+
+TEST_F(TestLoggingMacros, test_logging_format_function) {
+  for (int i : {1, 2, 3, 4, 5, 6}) {
+    g_counter = i;
+    RCLCPP_DEBUG_FMT_FUNCTION(g_logger, &mod3, "debug message {}", i);
+    RCLCPP_INFO_FMT_FUNCTION(g_logger, &mod3, "info message {}", i);
+    RCLCPP_WARN_FMT_FUNCTION(g_logger, &mod3, "warn message {}", i);
+    RCLCPP_ERROR_FMT_FUNCTION(g_logger, &mod3, "error message {}", i);
+    RCLCPP_FATAL_FMT_FUNCTION(g_logger, &mod3, "fatal message {}", i);
+  }
+  EXPECT_EQ(20u, g_log_calls);
+  EXPECT_EQ(RCUTILS_LOG_SEVERITY_FATAL, g_last_log_event.level);
+  EXPECT_EQ("fatal message 5", g_last_log_event.message);
 }
 
 TEST_F(TestLoggingMacros, test_logging_skipfirst) {
@@ -253,9 +295,19 @@ bool log_function_const_ref(const rclcpp::Logger & logger)
   return true;
 }
 
+class DerivedLogger : public rclcpp::Logger
+{
+public:
+  explicit DerivedLogger(const rclcpp::Logger & logger)
+  : rclcpp::Logger(logger) {}
+};
+
 TEST_F(TestLoggingMacros, test_log_from_node) {
   auto logger = rclcpp::get_logger("test_logging_logger");
   EXPECT_TRUE(log_function(logger));
   EXPECT_TRUE(log_function_const(logger));
   EXPECT_TRUE(log_function_const_ref(logger));
+
+  DerivedLogger derived_logger(logger);
+  RCLCPP_INFO(derived_logger, "successful log from derived logger");
 }

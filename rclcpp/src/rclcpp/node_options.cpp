@@ -74,13 +74,13 @@ NodeOptions::operator=(const NodeOptions & other)
     this->use_global_arguments_ = other.use_global_arguments_;
     this->enable_rosout_ = other.enable_rosout_;
     this->use_intra_process_comms_ = other.use_intra_process_comms_;
-    this->enable_topic_statistics_ = other.enable_topic_statistics_;
     this->start_parameter_services_ = other.start_parameter_services_;
     this->start_parameter_event_publisher_ = other.start_parameter_event_publisher_;
     this->clock_type_ = other.clock_type_;
     this->clock_qos_ = other.clock_qos_;
     this->use_clock_thread_ = other.use_clock_thread_;
     this->enable_logger_service_ = other.enable_logger_service_;
+    this->log_level_ = other.log_level_;
     this->parameter_event_qos_ = other.parameter_event_qos_;
     this->rosout_qos_ = other.rosout_qos_;
     this->parameter_event_publisher_options_ = other.parameter_event_publisher_options_;
@@ -144,7 +144,7 @@ NodeOptions::context() const
 }
 
 NodeOptions &
-NodeOptions::context(rclcpp::Context::SharedPtr context)
+NodeOptions::context(const rclcpp::Context::SharedPtr & context)
 {
   this->context_ = context;
   return *this;
@@ -225,19 +225,6 @@ NodeOptions::use_intra_process_comms(bool use_intra_process_comms)
 }
 
 bool
-NodeOptions::enable_topic_statistics() const
-{
-  return this->enable_topic_statistics_;
-}
-
-NodeOptions &
-NodeOptions::enable_topic_statistics(bool enable_topic_statistics)
-{
-  this->enable_topic_statistics_ = enable_topic_statistics;
-  return *this;
-}
-
-bool
 NodeOptions::start_parameter_services() const
 {
   return this->start_parameter_services_;
@@ -260,6 +247,19 @@ NodeOptions &
 NodeOptions::enable_logger_service(bool enable_logger_service)
 {
   this->enable_logger_service_ = enable_logger_service;
+  return *this;
+}
+
+rclcpp::Logger::Level
+NodeOptions::log_level() const
+{
+  return this->log_level_;
+}
+
+NodeOptions &
+NodeOptions::log_level(rclcpp::Logger::Level log_level)
+{
+  this->log_level_ = log_level;
   return *this;
 }
 

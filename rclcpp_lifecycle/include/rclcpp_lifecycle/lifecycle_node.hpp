@@ -56,6 +56,7 @@
 #include "rclcpp/callback_group.hpp"
 #include "rclcpp/client.hpp"
 #include "rclcpp/clock.hpp"
+#include "rclcpp/detail/subscription_callback_type_helper.hpp"
 #include "rclcpp/event.hpp"
 #include "rclcpp/generic_publisher.hpp"
 #include "rclcpp/generic_subscription.hpp"
@@ -78,6 +79,7 @@
 #include "rclcpp/publisher.hpp"
 #include "rclcpp/publisher_options.hpp"
 #include "rclcpp/qos.hpp"
+#include "rclcpp/serialized_message.hpp"
 #include "rclcpp/service.hpp"
 #include "rclcpp/subscription.hpp"
 #include "rclcpp/subscription_options.hpp"
@@ -254,6 +256,34 @@ public:
     )
   );
 
+  // TODO(christophebedard): remove after Makoa
+  /// Create and return a Subscription.
+  /**
+   * \deprecated Subscription callbacks taking a std::shared_ptr to a non-const message are
+   *   deprecated, use std::shared_ptr<const MessageT> instead.
+   */
+  template<
+    typename MessageT,
+    typename CallbackT,
+    typename AllocatorT = std::allocator<void>,
+    typename SubscriptionT = rclcpp::Subscription<MessageT, AllocatorT>,
+    typename MessageMemoryStrategyT = typename SubscriptionT::MessageMemoryStrategyType>
+  requires rclcpp::detail::deprecated_subscription_callback<CallbackT, MessageT>
+  [[deprecated(
+    "subscription callbacks taking a std::shared_ptr to a non-const message are deprecated, "
+    "use std::shared_ptr<const MessageT> instead")]]
+  std::shared_ptr<SubscriptionT>
+  create_subscription(
+    const std::string & topic_name,
+    const rclcpp::QoS & qos,
+    CallbackT && callback,
+    const SubscriptionOptionsWithAllocator<AllocatorT> & options =
+    create_default_subscription_options<AllocatorT>(),
+    typename MessageMemoryStrategyT::SharedPtr msg_mem_strat = (
+      MessageMemoryStrategyT::create_default()
+    )
+  );
+
   /// Create a timer that uses the wall clock to drive the callback.
   /**
    * \param[in] period Time interval between triggers of the callback.
@@ -324,12 +354,38 @@ public:
   /**
    * \sa rclcpp::Node::create_generic_subscription
    */
-  template<typename AllocatorT = std::allocator<void>>
+  template<
+    typename CallbackT,
+    typename AllocatorT = std::allocator<void>>
   std::shared_ptr<rclcpp::GenericSubscription> create_generic_subscription(
     const std::string & topic_name,
     const std::string & topic_type,
     const rclcpp::QoS & qos,
-    std::function<void(std::shared_ptr<rclcpp::SerializedMessage>)> callback,
+    CallbackT && callback,
+    const rclcpp::SubscriptionOptionsWithAllocator<AllocatorT> & options = (
+      rclcpp::SubscriptionOptionsWithAllocator<AllocatorT>()
+    )
+  );
+
+  // TODO(christophebedard): remove after Makoa
+  /// Create and return a GenericSubscription.
+  /**
+   * \deprecated Subscription callbacks taking a std::shared_ptr to a non-const
+   *   rclcpp::SerializedMessage are deprecated, use
+   *   std::shared_ptr<const rclcpp::SerializedMessage> instead.
+   */
+  template<
+    typename CallbackT,
+    typename AllocatorT = std::allocator<void>>
+  requires rclcpp::detail::deprecated_subscription_callback<CallbackT, rclcpp::SerializedMessage>
+  [[deprecated(
+    "subscription callbacks taking a std::shared_ptr to a non-const message are deprecated, "
+    "use std::shared_ptr<const MessageT> instead")]]
+  std::shared_ptr<rclcpp::GenericSubscription> create_generic_subscription(
+    const std::string & topic_name,
+    const std::string & topic_type,
+    const rclcpp::QoS & qos,
+    CallbackT && callback,
     const rclcpp::SubscriptionOptionsWithAllocator<AllocatorT> & options = (
       rclcpp::SubscriptionOptionsWithAllocator<AllocatorT>()
     )
@@ -484,6 +540,16 @@ public:
   get_parameter_or(
     const std::string & name,
     ParameterT & value,
+    const ParameterT & alternative_value) const;
+
+  /// Return the parameter value, or the "alternative_value" if not set.
+  /**
+   * \sa rclcpp::Node::get_parameter_or
+   */
+  template<typename ParameterT>
+  ParameterT
+  get_parameter_or(
+    const std::string & name,
     const ParameterT & alternative_value) const;
 
   /// Return the parameters by the given parameter names.
@@ -692,6 +758,22 @@ public:
   RCLCPP_LIFECYCLE_PUBLIC
   std::vector<rclcpp::TopicEndpointInfo>
   get_subscriptions_info_by_topic(const std::string & topic_name, bool no_mangle = false) const;
+
+  /// Return the service endpoint information about clients on a given service.
+  /**
+   * \sa rclcpp::Node::get_clients_info_by_service
+   */
+  RCLCPP_LIFECYCLE_PUBLIC
+  std::vector<rclcpp::ServiceEndpointInfo>
+  get_clients_info_by_service(const std::string & service_name, bool no_mangle = false) const;
+
+  /// Return the service endpoint information about server on a given service.
+  /**
+   * \sa rclcpp::Node::get_servers_info_by_service
+   */
+  RCLCPP_LIFECYCLE_PUBLIC
+  std::vector<rclcpp::ServiceEndpointInfo>
+  get_servers_info_by_service(const std::string & service_name, bool no_mangle = false) const;
 
   /// Return a graph event, which will be set anytime a graph change occurs.
   /* The graph Event object is a loan which must be returned.

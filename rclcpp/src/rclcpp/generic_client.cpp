@@ -25,7 +25,7 @@ namespace rclcpp
 {
 GenericClient::GenericClient(
   rclcpp::node_interfaces::NodeBaseInterface * node_base,
-  rclcpp::node_interfaces::NodeGraphInterface::SharedPtr node_graph,
+  const rclcpp::node_interfaces::NodeGraphInterface::SharedPtr & node_graph,
   const std::string & service_name,
   const std::string & service_type,
   rcl_client_options_t & client_options)
@@ -80,9 +80,11 @@ GenericClient::create_response()
   response_members_->init_function(response, rosidl_runtime_cpp::MessageInitialization::ZERO);
   return std::shared_ptr<void>(
     response,
-    [this](void * p)
+    // Don't capture this: the object can outlive the client. ts_lib keeps the
+    // type support library loaded until fini_function runs.
+    [members = response_members_, ts_lib = ts_lib_](void * p)
     {
-      response_members_->fini_function(p);
+      members->fini_function(p);
       delete[] reinterpret_cast<uint8_t *>(p);
     });
 }
@@ -90,15 +92,13 @@ GenericClient::create_response()
 std::shared_ptr<rmw_request_id_t>
 GenericClient::create_request_header()
 {
-  // TODO(wjwwood): This should probably use rmw_request_id's allocator.
-  //                (since it is a C type)
   return std::shared_ptr<rmw_request_id_t>(new rmw_request_id_t);
 }
 
 void
 GenericClient::handle_response(
-  std::shared_ptr<rmw_request_id_t> request_header,
-  std::shared_ptr<void> response)
+  const std::shared_ptr<rmw_request_id_t> & request_header,
+  const std::shared_ptr<void> & response)
 {
   auto optional_pending_request =
     this->get_and_erase_pending_request(request_header->sequence_number);
@@ -108,13 +108,13 @@ GenericClient::handle_response(
   auto & value = *optional_pending_request;
   if (std::holds_alternative<Promise>(value)) {
     auto & promise = std::get<Promise>(value);
-    promise.set_value(std::move(response));
+    promise.set_value(response);
   } else if (std::holds_alternative<CallbackTypeValueVariant>(value)) {
     auto & inner = std::get<CallbackTypeValueVariant>(value);
     const auto & callback = std::get<CallbackType>(inner);
     auto & promise = std::get<Promise>(inner);
     auto & future = std::get<SharedFuture>(inner);
-    promise.set_value(std::move(response));
+    promise.set_value(response);
     callback(std::move(future));
   }
 }
@@ -164,7 +164,7 @@ GenericClient::get_and_erase_pending_request(int64_t request_number)
 }
 
 GenericClient::FutureAndRequestId
-GenericClient::async_send_request(const Request request)
+GenericClient::async_send_request(const Request & request)
 {
   Promise promise;
   auto future = promise.get_future();
@@ -175,7 +175,7 @@ GenericClient::async_send_request(const Request request)
 }
 
 int64_t
-GenericClient::async_send_request_impl(const Request request, CallbackInfoVariant value)
+GenericClient::async_send_request_impl(const Request & request, CallbackInfoVariant value)
 {
   int64_t sequence_number;
   std::lock_guard<std::mutex> lock(pending_requests_mutex_);

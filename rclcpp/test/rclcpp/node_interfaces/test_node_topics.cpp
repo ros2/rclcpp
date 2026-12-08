@@ -15,14 +15,28 @@
 #include <gtest/gtest.h>
 
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <vector>
 
 #include "rcl/node_options.h"
+#include "rclcpp/callback_group.hpp"
+#include "rclcpp/dynamic_typesupport/dynamic_message.hpp"
+#include "rclcpp/dynamic_typesupport/dynamic_message_type.hpp"
+#include "rclcpp/dynamic_typesupport/dynamic_serialization_support.hpp"
+#include "rclcpp/exceptions.hpp"
+#include "rclcpp/message_info.hpp"
 #include "rclcpp/node.hpp"
 #include "rclcpp/node_interfaces/node_topics.hpp"
-#include "rclcpp/rclcpp.hpp"
+#include "rclcpp/node_options.hpp"
+#include "rclcpp/publisher_base.hpp"
+#include "rclcpp/publisher_options.hpp"
+#include "rclcpp/qos.hpp"
+#include "rclcpp/serialized_message.hpp"
+#include "rclcpp/subscription_base.hpp"
+#include "rclcpp/subscription_options.hpp"
+#include "rclcpp/utilities.hpp"
 #include "test_msgs/msg/empty.hpp"
 
 #include "../../mocking_utils/patch.hpp"
@@ -94,6 +108,8 @@ public:
   void handle_dynamic_message(
     const DynamicMessage::SharedPtr &,
     const rclcpp::MessageInfo &) override {}
+  void disable_callbacks() override {}
+  void enable_callbacks() override {}
 };
 
 class TestNodeTopics : public ::testing::Test
@@ -103,7 +119,7 @@ public:
   {
     rclcpp::init(0, nullptr);
     rclcpp::NodeOptions options{};
-    options.arguments(std::vector<std::string>{"-r", "foo:=bar"});
+    options.arguments(std::vector<std::string>{"--ros-args", "-r", "foo:=bar"});
     node = std::make_shared<rclcpp::Node>("node", "ns", options);
 
     // This dynamic cast is not necessary for the unittest itself, but instead is used to ensure

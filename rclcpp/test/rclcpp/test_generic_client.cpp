@@ -16,14 +16,19 @@
 
 #include <chrono>
 #include <cstdint>
-#include <string>
 #include <memory>
+#include <stdexcept>
+#include <string>
 #include <utility>
 
 #include "rclcpp/create_generic_client.hpp"
 #include "rclcpp/exceptions.hpp"
-#include "rclcpp/rclcpp.hpp"
+#include "rclcpp/executors.hpp"
+#include "rclcpp/generic_client.hpp"
+#include "rclcpp/node.hpp"
+#include "rclcpp/qos.hpp"
 #include "rclcpp/serialization.hpp"
+#include "rclcpp/utilities.hpp"
 
 #include "rcl_interfaces/srv/list_parameters.hpp"
 
@@ -112,6 +117,17 @@ TEST_F(TestGenericClient, construction_and_destruction) {
   }
 }
 
+TEST_F(TestGenericClient, response_outlives_client) {
+  std::shared_ptr<void> response;
+  {
+    auto client = node->create_generic_client("test_service", "test_msgs/srv/BasicTypes");
+    response = client->create_response();
+    ASSERT_NE(nullptr, response);
+  }
+  // The deleter must not use the destroyed client.
+  EXPECT_NO_THROW(response.reset());
+}
+
 TEST_F(TestGenericClient, construction_with_free_function) {
   {
     auto client = rclcpp::create_generic_client(
@@ -191,7 +207,7 @@ TEST_F(TestGenericClient, construct_with_rcl_error) {
   }
   {
     // reset() is required for this one
-    auto mock = mocking_utils::patch_and_return("lib:rclcpp", rcl_client_fini, RCL_RET_ERROR);
+    auto mock = mocking_utils::inject_on_return("lib:rclcpp", rcl_client_fini, RCL_RET_ERROR);
     EXPECT_NO_THROW(
       node->create_generic_client("test_service", "test_msgs/srv/Empty").reset());
   }

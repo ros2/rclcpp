@@ -219,7 +219,6 @@ TEST(TestNodeOptions, copy) {
     .use_global_arguments(false)
     .enable_rosout(false)
     .use_intra_process_comms(true)
-    .enable_topic_statistics(true)
     .start_parameter_services(false)
     .enable_logger_service(true)
     .start_parameter_event_publisher(false)
@@ -238,8 +237,6 @@ TEST(TestNodeOptions, copy) {
     EXPECT_EQ(non_default_options.enable_rosout(), copied_options.enable_rosout());
     EXPECT_EQ(non_default_options.use_intra_process_comms(),
       copied_options.use_intra_process_comms());
-    EXPECT_EQ(non_default_options.enable_topic_statistics(),
-      copied_options.enable_topic_statistics());
     EXPECT_EQ(non_default_options.start_parameter_services(),
       copied_options.start_parameter_services());
     EXPECT_EQ(non_default_options.enable_logger_service(), copied_options.enable_logger_service());
@@ -264,8 +261,10 @@ TEST(TestNodeOptions, append_parameter_override) {
   auto options = rclcpp::NodeOptions().arguments(expected_args).use_global_arguments(false);
   rclcpp::Parameter parameter("some_parameter", 10);
   options.append_parameter_override("some_parameter", 10);
-  EXPECT_EQ(1u, options.parameter_overrides().size());
+  options.append_parameter_override(parameter);
+  EXPECT_EQ(2u, options.parameter_overrides().size());
   EXPECT_EQ(std::string("some_parameter"), options.parameter_overrides()[0].get_name());
+  EXPECT_EQ(std::string("some_parameter"), options.parameter_overrides()[1].get_name());
 }
 
 TEST(TestNodeOptions, rcl_node_options_fini_error) {
@@ -298,11 +297,6 @@ TEST(TestNodeOptions, bool_setters_and_getters) {
   EXPECT_FALSE(options.use_intra_process_comms());
   options.use_intra_process_comms(true);
   EXPECT_TRUE(options.use_intra_process_comms());
-
-  options.enable_topic_statistics(false);
-  EXPECT_FALSE(options.enable_topic_statistics());
-  options.enable_topic_statistics(true);
-  EXPECT_TRUE(options.enable_topic_statistics());
 
   options.start_parameter_services(false);
   EXPECT_FALSE(options.start_parameter_services());

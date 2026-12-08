@@ -15,17 +15,28 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <future>
 #include <memory>
+#include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
+#include <utility>
 
 #include "rcl_interfaces/msg/parameter_event.hpp"
 
+#include "rclcpp/callback_group.hpp"
+#include "rclcpp/client.hpp"
+#include "rclcpp/contexts/default_context.hpp"
+#include "rclcpp/create_subscription.hpp"
+#include "rclcpp/exceptions.hpp"
 #include "rclcpp/executor.hpp"
-#include "rclcpp/memory_strategy.hpp"
 #include "rclcpp/executors/single_threaded_executor.hpp"
-#include "rclcpp/rclcpp.hpp"
-#include "rclcpp/strategies/allocator_memory_strategy.hpp"
+#include "rclcpp/future_return_code.hpp"
+#include "rclcpp/node.hpp"
+#include "rclcpp/qos.hpp"
+#include "rclcpp/subscription.hpp"
+#include "rclcpp/utilities.hpp"
 
 #include "test_msgs/msg/empty.hpp"
 
@@ -50,6 +61,21 @@ public:
   void spin_nanoseconds(rclcpp::node_interfaces::NodeBaseInterface::SharedPtr node)
   {
     spin_node_once_nanoseconds(node, std::chrono::milliseconds(100));
+  }
+};
+
+// Derived executor that uses the constructor which does not initialize the
+// base class functionality.
+class MinimalExecutor : public rclcpp::Executor
+{
+public:
+  MinimalExecutor()
+  : rclcpp::Executor(rclcpp::contexts::get_global_default_context())
+  {
+  }
+
+  void spin() override
+  {
   }
 };
 
@@ -104,6 +130,14 @@ TEST_F(TestExecutor, add_remove_node_thread_safe) {
   } while (future_status == std::future_status::timeout);
   EXPECT_EQ(future_status, std::future_status::ready);
   future.get();
+}
+
+TEST_F(TestExecutor, destroy_executor_without_base_functionality) {
+  EXPECT_NO_THROW(
+  {
+    auto executor = std::make_unique<MinimalExecutor>();
+    executor.reset();
+  });
 }
 
 TEST_F(TestExecutor, constructor_bad_guard_condition_init) {
@@ -342,12 +376,12 @@ TEST_F(TestExecutor, spin_all_fail_wait_set_clear) {
   subscription =
     rclcpp::create_subscription<test_msgs::msg::Empty>(
     node_topics, "test", rclcpp::QoS(10), std::move(callback));
-  auto mock = mocking_utils::patch_and_return("lib:rclcpp", rcl_wait_set_clear, RCL_RET_ERROR);
 
-  dummy.spin_all(std::chrono::milliseconds(1));
-  // second spin_all triggers rcl_wait_set_clear that should be called
-  // whenever a waitset gets rebuild and it was not changed in size.
+  auto mock = mocking_utils::patch_and_return("lib:rclcpp", rcl_wait_set_clear, RCL_RET_ERROR);
   RCLCPP_EXPECT_THROW_EQ(
+    // the first spin might trigger the rebuild, but only the second triggers
+    // it for sure, therefore we spin two times
+    dummy.spin_all(std::chrono::milliseconds(1));
     dummy.spin_all(std::chrono::milliseconds(1)),
     std::runtime_error("Couldn't clear the wait set: error not set"));
 }

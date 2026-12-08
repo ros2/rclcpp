@@ -1,4 +1,4 @@
-// Copyright 2019 Open Source Robotics Foundation, Inc.
+// Copyright 2024 Cellumation GmbH.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -12,24 +12,36 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef RCLCPP__TOPIC_STATISTICS_STATE_HPP_
-#define RCLCPP__TOPIC_STATISTICS_STATE_HPP_
+#pragma once
+
+#include <atomic>
+#include <cstdint>
 
 namespace rclcpp
 {
-
-/// Represent the state of topic statistics collector.
-/// Used as argument in create_subscriber.
-enum class TopicStatisticsState
+namespace executors
 {
-  /// Explicitly enable topic statistics at subscription level.
-  Enable,
-  /// Explicitly disable topic statistics at subscription level.
-  Disable,
-  /// Take topic statistics state from the node.
-  NodeDefault
+namespace cbg_executor
+{
+class GlobalEventIdProvider
+{
+  static std::atomic<uint64_t> last_event_id;
+
+public:
+  using MonotonicId = uint64_t;
+
+  // Returns the last id, returnd by getNextId
+  static uint64_t get_last_id()
+  {
+    return last_event_id;
+  }
+
+  // increases the Id by one and returns the Id
+  static uint64_t get_next_id()
+  {
+    return  ++last_event_id;
+  }
 };
-
+}  // namespace cbg_executor
+}  // namespace executors
 }  // namespace rclcpp
-
-#endif  // RCLCPP__TOPIC_STATISTICS_STATE_HPP_

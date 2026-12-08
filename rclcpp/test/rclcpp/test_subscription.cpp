@@ -14,6 +14,7 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
 #include <functional>
 #include <memory>
@@ -23,13 +24,26 @@
 #include <thread>
 #include <vector>
 
+#include "rclcpp/create_subscription.hpp"
+#include "rclcpp/event_handler.hpp"
 #include "rclcpp/exceptions.hpp"
-#include "rclcpp/rclcpp.hpp"
+#include "rclcpp/executors/single_threaded_executor.hpp"
+#include "rclcpp/intra_process_setting.hpp"
+#include "rclcpp/message_info.hpp"
+#include "rclcpp/node.hpp"
+#include "rclcpp/node_options.hpp"
+#include "rclcpp/publisher_options.hpp"
+#include "rclcpp/qos.hpp"
+#include "rclcpp/serialized_message.hpp"
+#include "rclcpp/subscription_base.hpp"
+#include "rclcpp/subscription_options.hpp"
+#include "rclcpp/utilities.hpp"
 
 #include "../mocking_utils/patch.hpp"
 #include "../utils/rclcpp_gtest_macros.hpp"
 
 #include "test_msgs/msg/empty.hpp"
+#include "test_msgs/msg/basic_types.hpp"
 
 using namespace std::chrono_literals;
 
@@ -349,16 +363,6 @@ TEST_F(TestSubscription, rcl_subscription_get_publisher_count_error) {
   EXPECT_THROW(sub->get_publisher_count(), rclcpp::exceptions::RCLError);
 }
 
-TEST_F(TestSubscription, handle_loaned_message) {
-  initialize();
-  auto callback = [](std::shared_ptr<const test_msgs::msg::Empty>) {};
-  auto sub = node_->create_subscription<test_msgs::msg::Empty>("topic", 10, callback);
-
-  test_msgs::msg::Empty msg;
-  rclcpp::MessageInfo message_info;
-  EXPECT_NO_THROW(sub->handle_loaned_message(&msg, message_info));
-}
-
 /*
    Testing on_new_message callbacks.
  */
@@ -511,14 +515,14 @@ TEST_F(TestSubscription, get_network_flow_endpoints_errors) {
   {
     auto mock = mocking_utils::patch_and_return(
       "lib:rclcpp", rcl_subscription_get_network_flow_endpoints, RCL_RET_ERROR);
-    auto mock_network_flow_endpoint_array_fini = mocking_utils::patch_and_return(
+    auto mock_network_flow_endpoint_array_fini = mocking_utils::inject_on_return(
       "lib:rclcpp", rcl_network_flow_endpoint_array_fini, RCL_RET_ERROR);
     EXPECT_THROW(
       subscription->get_network_flow_endpoints(),
       rclcpp::exceptions::RCLError);
   }
   {
-    auto mock_network_flow_endpoint_array_fini = mocking_utils::patch_and_return(
+    auto mock_network_flow_endpoint_array_fini = mocking_utils::inject_on_return(
       "lib:rclcpp", rcl_network_flow_endpoint_array_fini, RCL_RET_ERROR);
     EXPECT_THROW(
       subscription->get_network_flow_endpoints(),
@@ -667,4 +671,278 @@ TEST_P(TestSubscriptionInvalidIntraprocessQos, test_subscription_throws_intrapro
         callback,
         options);},
     std::runtime_error("Unrecognized IntraProcessSetting value"));
+}
+
+/*
+   Testing disable and enable callbacks on subscriptions
+ */
+TEST_F(TestSubscription, disable_enable_callbacks)
+{
+  const std::string topic_name = "~/test_disable";
+  initialize();
+  std::atomic<int> callback_count{0};
+
+  auto callback = [&callback_count](test_msgs::msg::Empty::ConstSharedPtr) {
+      ++callback_count;
+    };
+
+  rclcpp::SubscriptionOptions sub_options;
+  sub_options.use_intra_process_comm = rclcpp::IntraProcessSetting::Disable;
+  auto sub = node_->create_subscription<test_msgs::msg::Empty>(
+    topic_name, 10U, callback, sub_options);
+
+  rclcpp::PublisherOptions pub_options;
+  pub_options.use_intra_process_comm = rclcpp::IntraProcessSetting::Disable;
+  auto pub = node_->create_publisher<test_msgs::msg::Empty>(topic_name, 10U, pub_options);
+
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(node_);
+
+  // Wait for discovery
+  auto start = std::chrono::steady_clock::now();
+  while ((pub->get_subscription_count() == 0U || sub->get_publisher_count() == 0U) &&
+    std::chrono::steady_clock::now() - start < 10s)
+  {
+    executor.spin_some();
+    std::this_thread::sleep_for(10ms);
+  }
+
+  // Publish and verify callback is called
+  {
+    test_msgs::msg::Empty msg;
+    pub->publish(msg);
+  }
+
+  start = std::chrono::steady_clock::now();
+  while (callback_count.load() == 0 && std::chrono::steady_clock::now() - start < 30s) {
+    executor.spin_some();
+    std::this_thread::sleep_for(10ms);
+  }
+  EXPECT_EQ(1, callback_count.load());
+
+  // Disable callbacks
+  sub->disable_callbacks();
+
+  // Publish again and verify callback is NOT called
+  {
+    test_msgs::msg::Empty msg;
+    pub->publish(msg);
+  }
+
+  start = std::chrono::steady_clock::now();
+  auto initial_count = callback_count.load();
+  while (std::chrono::steady_clock::now() - start < 500ms) {
+    executor.spin_some();
+    std::this_thread::sleep_for(10ms);
+  }
+  EXPECT_EQ(initial_count, callback_count.load());  // Should not increase
+
+  // Enable callbacks
+  sub->enable_callbacks();
+
+  // Publish again and verify callback IS called
+  {
+    test_msgs::msg::Empty msg;
+    pub->publish(msg);
+  }
+
+  start = std::chrono::steady_clock::now();
+  while (callback_count.load() == initial_count && std::chrono::steady_clock::now() - start < 30s) {
+    executor.spin_some();
+    std::this_thread::sleep_for(10ms);
+  }
+  EXPECT_EQ(callback_count.load(), initial_count + 1);
+}
+
+TEST_F(TestSubscription, disable_enable_callbacks_intra_process)
+{
+  const std::string topic_name = "~/test_disable_ipc";
+  initialize(rclcpp::NodeOptions().use_intra_process_comms(true));
+  std::atomic<int> callback_count{0};
+
+  auto callback = [&callback_count](test_msgs::msg::Empty::ConstSharedPtr) {
+      ++callback_count;
+    };
+
+  auto sub = node_->create_subscription<test_msgs::msg::Empty>(topic_name, 10U, callback);
+  auto pub = node_->create_publisher<test_msgs::msg::Empty>(topic_name, 10U);
+
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(node_);
+
+  // Publish and verify callback is called
+  {
+    test_msgs::msg::Empty msg;
+    pub->publish(msg);
+  }
+
+  auto start = std::chrono::steady_clock::now();
+  while (callback_count.load() == 0 && std::chrono::steady_clock::now() - start < 30s) {
+    executor.spin_some();
+    std::this_thread::sleep_for(10ms);
+  }
+  EXPECT_EQ(1, callback_count.load());
+
+  // Disable callbacks
+  sub->disable_callbacks();
+
+  // Publish again and verify callback is NOT called
+  {
+    test_msgs::msg::Empty msg;
+    pub->publish(msg);
+  }
+
+  start = std::chrono::steady_clock::now();
+  auto initial_count = callback_count.load();
+  while (std::chrono::steady_clock::now() - start < 500ms) {
+    executor.spin_some();
+    std::this_thread::sleep_for(10ms);
+  }
+  EXPECT_EQ(initial_count, callback_count.load());
+
+  // Enable callbacks
+  sub->enable_callbacks();
+
+  // Publish again and verify callback IS called
+  {
+    test_msgs::msg::Empty msg;
+    pub->publish(msg);
+  }
+
+  start = std::chrono::steady_clock::now();
+  while (callback_count.load() == initial_count && std::chrono::steady_clock::now() - start < 30s) {
+    executor.spin_some();
+    std::this_thread::sleep_for(10ms);
+  }
+  EXPECT_EQ(callback_count.load(), initial_count + 1);
+}
+
+TEST_F(TestSubscription, disable_enable_event_callbacks)
+{
+  initialize();
+  std::atomic<int> deadline_callback_count{0};
+  std::atomic<int> liveliness_callback_count{0};
+
+  rclcpp::SubscriptionOptions subscription_options;
+  subscription_options.event_callbacks.deadline_callback =
+    [&deadline_callback_count](rclcpp::QOSDeadlineRequestedInfo &) {
+      ++deadline_callback_count;
+    };
+
+  subscription_options.event_callbacks.liveliness_callback =
+    [&liveliness_callback_count](rclcpp::QOSLivelinessChangedInfo &) {
+      ++liveliness_callback_count;
+    };
+
+  auto do_nothing = [](std::shared_ptr<const test_msgs::msg::Empty>) {};
+
+  const auto qos = rclcpp::QoS(10U).deadline(100ms);
+
+  auto subscription = node_->create_subscription<test_msgs::msg::Empty>(
+    "test_event_callbacks_topic", qos, do_nothing, subscription_options);
+
+  const auto & event_handlers = subscription->get_event_handlers();
+  // rclcpp creates no handler (and warns) for an event type the RMW doesn't support.
+  const int deadline_step =
+    event_handlers.count(RCL_SUBSCRIPTION_REQUESTED_DEADLINE_MISSED) ? 1 : 0;
+  const int liveliness_step = event_handlers.count(RCL_SUBSCRIPTION_LIVELINESS_CHANGED) ? 1 : 0;
+  if (deadline_step + liveliness_step == 0) {
+    GTEST_SKIP() << "the RMW supports neither deadline nor liveliness events";
+  }
+
+  // Initially, both callbacks counters should be zero
+  EXPECT_EQ(deadline_callback_count, 0);
+  EXPECT_EQ(liveliness_callback_count, 0);
+
+  // Execute events and disable all event handlers
+  for (const auto & [event_type, handler] : event_handlers) {
+    if (handler) {
+      const std::shared_ptr<void> data = handler->take_data();
+      handler->execute(data);
+      EXPECT_NO_THROW(handler->disable());
+    }
+  }
+  // Expect each handler that exists to have called back once, since handlers start enabled
+  EXPECT_EQ(deadline_callback_count, deadline_step);
+  EXPECT_EQ(liveliness_callback_count, liveliness_step);
+
+  // Execute events one more time and enable all event handlers
+  for (const auto & [event_type, handler] : event_handlers) {
+    if (handler) {
+      const std::shared_ptr<void> data = handler->take_data();
+      handler->execute(data);
+      EXPECT_NO_THROW(handler->enable());
+    }
+  }
+  // Expect no change since they were disabled
+  EXPECT_EQ(deadline_callback_count, deadline_step);
+  EXPECT_EQ(liveliness_callback_count, liveliness_step);
+
+  // Execute events one more time
+  for (const auto & [event_type, handler] : event_handlers) {
+    if (handler) {
+      const std::shared_ptr<void> data = handler->take_data();
+      handler->execute(data);
+    }
+  }
+  EXPECT_EQ(deadline_callback_count, 2 * deadline_step);
+  EXPECT_EQ(liveliness_callback_count, 2 * liveliness_step);
+}
+
+/*
+   Testing behavior when the queue size of the subscriber is reached.
+   See https://github.com/ros2/rclcpp/issues/421
+ */
+TEST_F(TestSubscription, queue_size_behavior) {
+  initialize();
+  using test_msgs::msg::BasicTypes;
+
+  constexpr size_t depth = 3;
+  // Explicitly use Reliable reliability to ensure deterministic behavior across all RMW
+  // implementations. With Best Effort, samples could be lost or arrive out of order,
+  // making the assertions non-deterministic.
+  rclcpp::QoS sub_qos = rclcpp::QoS(depth).reliable();
+
+  std::vector<int32_t> received_values;
+  auto callback = [&received_values](BasicTypes::ConstSharedPtr msg) {
+      received_values.push_back(msg->int32_value);
+    };
+
+  auto sub = node_->create_subscription<BasicTypes>("test_queue_size", sub_qos, callback);
+
+  // Publisher with larger queue size and Reliable reliability to match subscriber
+  rclcpp::QoS pub_qos = rclcpp::QoS(10).reliable();
+  auto pub = node_->create_publisher<BasicTypes>("test_queue_size", pub_qos);
+
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(node_);
+
+  // Wait for discovery (no need to spin executor for discovery)
+  auto start_time = std::chrono::steady_clock::now();
+  while (pub->get_subscription_count() == 0 &&
+    (std::chrono::steady_clock::now() - start_time) < 10s)
+  {
+    std::this_thread::sleep_for(10ms);
+  }
+  ASSERT_GT(pub->get_subscription_count(), 0u);
+
+  // Publish more messages than the subscriber's queue size
+  for (int32_t i = 1; i <= 5; ++i) {
+    BasicTypes msg;
+    msg.int32_value = i;
+    pub->publish(msg);
+  }
+
+  // Now spin to receive messages
+  start_time = std::chrono::steady_clock::now();
+  while ((std::chrono::steady_clock::now() - start_time) < 1s) {
+    executor.spin_some();
+    std::this_thread::sleep_for(10ms);
+  }
+
+  // We expect to have received exactly `depth` messages, and they should be the LAST 3 messages.
+  ASSERT_EQ(received_values.size(), depth);
+  EXPECT_EQ(received_values[0], 3);
+  EXPECT_EQ(received_values[1], 4);
+  EXPECT_EQ(received_values[2], 5);
 }

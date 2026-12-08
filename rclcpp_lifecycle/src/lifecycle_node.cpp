@@ -74,8 +74,7 @@ LifecycleNode::LifecycleNode(
       namespace_,
       options.context(),
       *(options.get_rcl_node_options()),
-      options.use_intra_process_comms(),
-      options.enable_topic_statistics())),
+      options.use_intra_process_comms())),
   node_graph_(new rclcpp::node_interfaces::NodeGraph(node_base_.get())),
   node_logging_(new rclcpp::node_interfaces::NodeLogging(node_base_)),
   node_timers_(new rclcpp::node_interfaces::NodeTimers(node_base_.get())),
@@ -124,7 +123,7 @@ LifecycleNode::LifecycleNode(
     )),
   node_waitables_(new rclcpp::node_interfaces::NodeWaitables(node_base_.get())),
   node_options_(options),
-  impl_(new LifecycleNodeInterfaceImpl(node_base_, node_services_, node_logging_))
+  impl_(new LifecycleNodeInterfaceImpl(node_base_, node_services_, node_logging_, node_clock_))
 {
   // Avoid re-insertion if a TimeSource is not specified via NodeOptions
   if (options.time_source()){
@@ -161,7 +160,7 @@ LifecycleNode::~LifecycleNode()
   auto current_state = LifecycleNode::get_current_state().id();
   if (current_state != lifecycle_msgs::msg::State::PRIMARY_STATE_FINALIZED) {
     // This might be leaving sensors and devices without shutting down unintentionally.
-    // It is user's responsibility to call shutdown to avoid leaving them unknow states.
+    // It is user's responsibility to call shutdown to avoid leaving them in unknown states.
     RCLCPP_WARN(
       rclcpp::get_logger("rclcpp_lifecycle"),
       "LifecycleNode is not shut down: Node still in state(%u) in destructor",
@@ -426,6 +425,18 @@ std::vector<rclcpp::TopicEndpointInfo>
 LifecycleNode::get_subscriptions_info_by_topic(const std::string & topic_name, bool no_mangle) const
 {
   return node_graph_->get_subscriptions_info_by_topic(topic_name, no_mangle);
+}
+
+std::vector<rclcpp::ServiceEndpointInfo>
+LifecycleNode::get_clients_info_by_service(const std::string & service_name, bool no_mangle) const
+{
+  return node_graph_->get_clients_info_by_service(service_name, no_mangle);
+}
+
+std::vector<rclcpp::ServiceEndpointInfo>
+LifecycleNode::get_servers_info_by_service(const std::string & service_name, bool no_mangle) const
+{
+  return node_graph_->get_servers_info_by_service(service_name, no_mangle);
 }
 
 void

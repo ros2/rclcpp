@@ -14,19 +14,33 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <functional>
 #include <limits>
 #include <map>
 #include <memory>
+#include <stdexcept>
 #include <string>
+#include <thread>
 #include <unordered_set>
 #include <vector>
 
+#include "rclcpp/callback_group.hpp"
+#include "rclcpp/context.hpp"
+#include "rclcpp/event.hpp"
 #include "rclcpp/exceptions.hpp"
+#include "rclcpp/expand_topic_or_service_name.hpp"
 #include "rclcpp/node.hpp"
-#include "rclcpp/rclcpp.hpp"
+#include "rclcpp/node_interfaces/node_graph_interface.hpp"
+#include "rclcpp/node_options.hpp"
+#include "rclcpp/parameter.hpp"
+#include "rclcpp/parameter_value.hpp"
+#include "rclcpp/publisher.hpp"
+#include "rclcpp/qos.hpp"
+#include "rclcpp/subscription.hpp"
+#include "rclcpp/utilities.hpp"
 
 #include "rcpputils/filesystem_helper.hpp"
 #include "rcpputils/scope_exit.hpp"
@@ -557,6 +571,39 @@ TEST_F(TestNode, declare_parameter_with_no_initial_values) {
       {node->declare_parameter<std::string>(name, "not an int");},
       rclcpp::exceptions::InvalidParameterValueException);
   }
+}
+
+TEST_F(TestNode, parameter_range_constraints_reject_incompatible_types) {
+  auto node = std::make_shared<rclcpp::Node>("test_parameter_range_types"_unq);
+
+  rcl_interfaces::msg::ParameterDescriptor integer_range_descriptor;
+  integer_range_descriptor.integer_range.resize(1);
+  integer_range_descriptor.integer_range[0].from_value = 0;
+  integer_range_descriptor.integer_range[0].to_value = 10;
+  EXPECT_THROW(
+    node->declare_parameter("bool_with_integer_range", false, integer_range_descriptor),
+    rclcpp::exceptions::InvalidParameterValueException);
+  EXPECT_THROW(
+    node->declare_parameter(
+      "uninitialized_bool_with_integer_range",
+      rclcpp::PARAMETER_BOOL,
+      integer_range_descriptor),
+    rclcpp::exceptions::InvalidParameterValueException);
+
+  rcl_interfaces::msg::ParameterDescriptor floating_point_range_descriptor;
+  floating_point_range_descriptor.floating_point_range.resize(1);
+  floating_point_range_descriptor.floating_point_range[0].from_value = 0.0;
+  floating_point_range_descriptor.floating_point_range[0].to_value = 10.0;
+  EXPECT_THROW(
+    node->declare_parameter(
+      "integer_with_floating_point_range", 1, floating_point_range_descriptor),
+    rclcpp::exceptions::InvalidParameterValueException);
+
+  integer_range_descriptor.dynamic_typing = true;
+  node->declare_parameter("dynamic_integer_range", 1, integer_range_descriptor);
+  auto result = node->set_parameter(rclcpp::Parameter("dynamic_integer_range", false));
+  EXPECT_FALSE(result.successful);
+  EXPECT_NE(result.reason.find("cannot use integer range constraints"), std::string::npos);
 }
 
 TEST_F(TestNode, declare_parameter_with_allow_undeclared_parameters) {
@@ -1733,6 +1780,47 @@ TEST_F(TestNode, set_parameter_undeclared_parameters_not_allowed) {
     EXPECT_EQ(node->get_parameter(name).get_value<double>(), 11.0);
   }
   {
+    // setting a parameter to non-finite values with floating point range descriptor
+    auto name = "parameter"_unq;
+    rcl_interfaces::msg::ParameterDescriptor descriptor;
+    descriptor.floating_point_range.resize(1);
+    auto & floating_point_range = descriptor.floating_point_range.at(0);
+    floating_point_range.from_value = 0.0;
+    floating_point_range.to_value = 100.0;
+    floating_point_range.step = 0.0;
+    node->declare_parameter(name, 50.0, descriptor);
+
+    constexpr double inf = std::numeric_limits<double>::infinity();
+    constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+    EXPECT_FALSE(node->set_parameter(rclcpp::Parameter(name, inf)).successful);
+    EXPECT_EQ(node->get_parameter(name).get_value<double>(), 50.0);
+    EXPECT_FALSE(node->set_parameter(rclcpp::Parameter(name, -inf)).successful);
+    EXPECT_EQ(node->get_parameter(name).get_value<double>(), 50.0);
+    EXPECT_FALSE(node->set_parameter(rclcpp::Parameter(name, nan)).successful);
+    EXPECT_EQ(node->get_parameter(name).get_value<double>(), 50.0);
+  }
+  {
+    // setting a parameter to non-finite values with floating point range descriptor
+    auto name = "parameter"_unq;
+    rcl_interfaces::msg::ParameterDescriptor descriptor;
+    descriptor.floating_point_range.resize(1);
+    auto & floating_point_range = descriptor.floating_point_range.at(0);
+    constexpr double inf = std::numeric_limits<double>::infinity();
+    constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+    floating_point_range.from_value = 0.0;
+    floating_point_range.to_value = inf;
+    floating_point_range.step = 0.0;
+    node->declare_parameter(name, 50.0, descriptor);
+    EXPECT_EQ(node->get_parameter(name).get_value<double>(), 50.0);
+
+    EXPECT_TRUE(node->set_parameter(rclcpp::Parameter(name, inf)).successful);
+    EXPECT_EQ(node->get_parameter(name).get_value<double>(), inf);
+    EXPECT_FALSE(node->set_parameter(rclcpp::Parameter(name, -inf)).successful);
+    EXPECT_EQ(node->get_parameter(name).get_value<double>(), inf);
+    EXPECT_FALSE(node->set_parameter(rclcpp::Parameter(name, nan)).successful);
+    EXPECT_EQ(node->get_parameter(name).get_value<double>(), inf);
+  }
+  {
     // setting an array parameter with floating point range descriptor
     auto name = "parameter"_unq;
     rcl_interfaces::msg::ParameterDescriptor descriptor;
@@ -1969,7 +2057,7 @@ TEST_F(TestNode, set_parameter_undeclared_parameters_not_allowed) {
     RCPPUTILS_SCOPE_EXIT(
       {node->remove_pre_set_parameters_callback(handler.get());});  // always reset
   }
-}
+}  // NOLINT(readability/fn_size)
 
 TEST_F(TestNode, set_parameter_undeclared_parameters_allowed) {
   rclcpp::NodeOptions no;
@@ -3687,6 +3775,115 @@ TEST_F(TestNode, get_publishers_subscriptions_info_by_topic) {
   {
     subscription_list = node->get_subscriptions_info_by_topic("13");
   }, rclcpp::exceptions::InvalidTopicNameError);
+}
+
+// test that calling get_clients_info_by_service and get_servers_info_by_service
+TEST_F(TestNode, get_clients_servers_info_by_service) {
+  auto node = std::make_shared<rclcpp::Node>("my_node", "/ns");
+  std::string service_name = "test_service_info";
+  std::string fq_service_name = rclcpp::expand_topic_or_service_name(
+    service_name, node->get_name(), node->get_namespace(), true);
+
+  // Lists should be empty
+  EXPECT_TRUE(node->get_clients_info_by_service(fq_service_name).empty());
+  EXPECT_TRUE(node->get_servers_info_by_service(fq_service_name).empty());
+
+  // Add a client
+  rclcpp::QoSInitialization qos_initialization =
+  {
+    RMW_QOS_POLICY_HISTORY_KEEP_ALL,
+    10
+  };
+  rmw_qos_profile_t rmw_qos_profile_default =
+  {
+    RMW_QOS_POLICY_HISTORY_KEEP_ALL,
+    10,
+    RMW_QOS_POLICY_RELIABILITY_BEST_EFFORT,
+    RMW_QOS_POLICY_DURABILITY_TRANSIENT_LOCAL,
+    {1, 12345},
+    {20, 9887665},
+    RMW_QOS_POLICY_LIVELINESS_MANUAL_BY_TOPIC,
+    {5, 23456},
+    false
+  };
+  rclcpp::QoS qos = rclcpp::QoS(qos_initialization, rmw_qos_profile_default);
+  auto client = node->create_client<test_msgs::srv::Empty>(service_name, qos);
+
+  // Wait for the underlying RMW implementation to catch up with graph changes
+  auto client_is_generated =
+    [&]() {return node->get_clients_info_by_service(fq_service_name).size() == 1u;};
+  ASSERT_TRUE(wait_for_event(node, client_is_generated));
+
+  // List should have one item
+  auto clients_info = node->get_clients_info_by_service(fq_service_name);
+  ASSERT_EQ(clients_info.size(), (size_t) 1);
+  // Server list should be empty
+  EXPECT_TRUE(node->get_servers_info_by_service(fq_service_name).empty());
+
+  // Verify client info has the right data.
+  EXPECT_EQ(node->get_name(), clients_info[0].node_name());
+  EXPECT_EQ(node->get_namespace(), clients_info[0].node_namespace());
+  EXPECT_EQ("test_msgs/srv/Empty", clients_info[0].service_type());
+  EXPECT_EQ(rclcpp::EndpointType::Client, clients_info[0].endpoint_type());
+  EXPECT_TRUE(clients_info[0].endpoint_count() == 1 || clients_info[0].endpoint_count() == 2);
+  for(size_t i = 0; i < clients_info[0].endpoint_count(); i++) {
+    auto qos_profile = clients_info[0].qos_profiles()[i].get_rmw_qos_profile();
+    expect_qos_profile_eq(qos.get_rmw_qos_profile(), qos_profile, false);
+  }
+
+  // Add a service server
+  rclcpp::QoSInitialization qos_initialization2 =
+  {
+    RMW_QOS_POLICY_HISTORY_KEEP_LAST,
+    0
+  };
+  rmw_qos_profile_t rmw_qos_profile_default2 =
+  {
+    RMW_QOS_POLICY_HISTORY_KEEP_LAST,
+    0,
+    RMW_QOS_POLICY_RELIABILITY_RELIABLE,
+    RMW_QOS_POLICY_DURABILITY_VOLATILE,
+    {15, 1678},
+    {29, 2345},
+    RMW_QOS_POLICY_LIVELINESS_AUTOMATIC,
+    {5, 23456},
+    false
+  };
+  rclcpp::QoS qos2 = rclcpp::QoS(qos_initialization2, rmw_qos_profile_default2);
+  auto callback = [](test_msgs::srv::Empty_Request::ConstSharedPtr req,
+    test_msgs::srv::Empty_Response::ConstSharedPtr resp) {
+      (void)req;
+      (void)resp;
+    };
+  auto server = node->create_service<test_msgs::srv::Empty>(service_name, callback, qos2);
+  // Wait for the underlying RMW implementation to catch up with graph changes
+  auto server_is_generated =
+    [&]() {return node->get_servers_info_by_service(fq_service_name).size() == 1u;};
+  ASSERT_TRUE(wait_for_event(node, server_is_generated));
+
+  // List should have one item
+  auto servers_info = node->get_servers_info_by_service(fq_service_name);
+  ASSERT_EQ(servers_info.size(), (size_t) 1);
+  // Verify server info has the right data.
+  EXPECT_EQ(node->get_name(), servers_info[0].node_name());
+  EXPECT_EQ(node->get_namespace(), servers_info[0].node_namespace());
+  EXPECT_EQ("test_msgs/srv/Empty", servers_info[0].service_type());
+  EXPECT_EQ(rclcpp::EndpointType::Server, servers_info[0].endpoint_type());
+  EXPECT_TRUE(servers_info[0].endpoint_count() == 1 || servers_info[0].endpoint_count() == 2);
+  for(size_t i = 0; i < servers_info[0].endpoint_count(); i++) {
+    auto qos_profile = servers_info[0].qos_profiles()[i].get_rmw_qos_profile();
+    expect_qos_profile_eq(qos2.get_rmw_qos_profile(), qos_profile, false);
+  }
+
+  // Error cases
+  EXPECT_THROW(
+  {
+    clients_info = node->get_clients_info_by_service("13");
+  }, rclcpp::exceptions::InvalidServiceNameError);
+  EXPECT_THROW(
+  {
+    servers_info = node->get_servers_info_by_service("13");
+  }, rclcpp::exceptions::InvalidServiceNameError);
 }
 
 TEST_F(TestNode, callback_groups) {

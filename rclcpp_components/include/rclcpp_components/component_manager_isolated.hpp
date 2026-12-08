@@ -16,14 +16,24 @@
 #ifndef RCLCPP_COMPONENTS__COMPONENT_MANAGER_ISOLATED_HPP__
 #define RCLCPP_COMPONENTS__COMPONENT_MANAGER_ISOLATED_HPP__
 
+#include <atomic>
+#include <chrono>
 #include <map>
 #include <memory>
 #include <string>
+#include <system_error>
+#include <thread>
+#include <type_traits>
+#include <unordered_map>
 #include <utility>
 #include <vector>
-#include <unordered_map>
-#include <system_error>
 
+#include "rclcpp/executor.hpp"
+#include "rclcpp/executor_options.hpp"
+#include "rclcpp/executors/single_threaded_executor.hpp"
+#include "rclcpp/logger.hpp"
+#include "rclcpp/node_options.hpp"
+#include "rclcpp/utilities.hpp"
 #include "rclcpp_components/component_manager.hpp"
 #include "rcpputils/thread_name.hpp"
 
@@ -33,8 +43,6 @@ namespace rclcpp_components
 template<typename ExecutorT = rclcpp::executors::SingleThreadedExecutor>
 class ComponentManagerIsolated : public rclcpp_components::ComponentManager
 {
-  using rclcpp_components::ComponentManager::ComponentManager;
-
   struct DedicatedExecutorWrapper
   {
     std::shared_ptr<rclcpp::Executor> executor;
@@ -52,6 +60,29 @@ class ComponentManagerIsolated : public rclcpp_components::ComponentManager
   };
 
 public:
+  explicit ComponentManagerIsolated(
+    std::weak_ptr<rclcpp::Executor> executor = std::weak_ptr<rclcpp::Executor>(),
+    std::string node_name = "ComponentManager",
+    const rclcpp::NodeOptions & node_options = rclcpp::NodeOptions()
+    .start_parameter_services(false)
+    .start_parameter_event_publisher(false))
+  : ComponentManager(executor, node_name, node_options)
+  {}
+
+  // Constructor with per-component executor configuration
+  ComponentManagerIsolated(
+    rclcpp::ExecutorOptions executor_options,
+    size_t num_threads,
+    std::weak_ptr<rclcpp::Executor> executor = std::weak_ptr<rclcpp::Executor>(),
+    std::string node_name = "ComponentManager",
+    const rclcpp::NodeOptions & node_options = rclcpp::NodeOptions()
+    .start_parameter_services(false)
+    .start_parameter_event_publisher(false))
+  : ComponentManager(executor, node_name, node_options),
+    executor_options_(executor_options),
+    num_threads_(num_threads)
+  {}
+
   ~ComponentManagerIsolated()
   {
     if (node_wrappers_.size()) {
@@ -70,7 +101,17 @@ protected:
   void
   add_node_to_executor(uint64_t node_id) override
   {
-    auto exec = std::make_shared<ExecutorT>();
+    std::shared_ptr<ExecutorT> exec;
+    if constexpr (std::is_same_v<ExecutorT, rclcpp::executors::SingleThreadedExecutor>) {
+      exec = std::make_shared<ExecutorT>(executor_options_);
+    } else {
+      // num_threads_ == 0 means "auto": read the `thread_num` parameter declared by
+      // ComponentManager (defaults to the hardware concurrency).
+      const size_t num_threads = num_threads_ != 0 ?
+        num_threads_ :
+        static_cast<size_t>(this->get_parameter("thread_num").as_int());
+      exec = std::make_shared<ExecutorT>(executor_options_, num_threads);
+    }
     exec->add_node(node_wrappers_[node_id].get_node_base_interface());
 
     // Emplace rather than std::move since move operations are deleted for atomics
@@ -137,6 +178,8 @@ private:
     executor_wrapper.thread.join();
   }
 
+  rclcpp::ExecutorOptions executor_options_;
+  size_t num_threads_{0};
   std::unordered_map<uint64_t, DedicatedExecutorWrapper> dedicated_executor_wrappers_;
 };
 

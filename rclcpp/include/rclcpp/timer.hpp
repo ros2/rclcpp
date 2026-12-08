@@ -17,10 +17,10 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <functional>
 #include <optional>
 #include <memory>
-#include <sstream>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -29,7 +29,6 @@
 #include "rclcpp/context.hpp"
 #include "rclcpp/function_traits.hpp"
 #include "rclcpp/macros.hpp"
-#include "rclcpp/rate.hpp"
 #include "rclcpp/utilities.hpp"
 #include "rclcpp/visibility_control.hpp"
 #include "tracetools/tracetools.h"
@@ -38,7 +37,6 @@
 #include "rcl/error_handling.h"
 #include "rcl/timer.h"
 
-#include "rmw/error_handling.h"
 #include "rmw/rmw.h"
 
 namespace rclcpp
@@ -183,12 +181,16 @@ public:
    */
   RCLCPP_PUBLIC
   void
-  set_on_reset_callback(std::function<void(size_t)> callback);
+  set_on_reset_callback(const std::function<void(size_t)> & callback);
 
   /// Unset the callback registered for reset timer
   RCLCPP_PUBLIC
   void
   clear_on_reset_callback();
+
+  /// Returns the clock this timer uses
+  RCLCPP_PUBLIC
+  const Clock::SharedPtr & get_clock() const;
 
 protected:
   std::recursive_mutex callback_mutex_;

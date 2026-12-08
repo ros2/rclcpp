@@ -27,7 +27,7 @@ namespace rclcpp
 
 ParameterEventCallbackHandle::SharedPtr
 ParameterEventHandler::add_parameter_event_callback(
-  ParameterEventCallbackType callback)
+  const ParameterEventCallbackType & callback)
 {
   std::lock_guard<std::recursive_mutex> lock(callbacks_->mutex_);
   auto handle = std::make_shared<ParameterEventCallbackHandle>();
@@ -39,7 +39,7 @@ ParameterEventHandler::add_parameter_event_callback(
 
 void
 ParameterEventHandler::remove_parameter_event_callback(
-  ParameterEventCallbackHandle::SharedPtr callback_handle)
+  const ParameterEventCallbackHandle::SharedPtr & callback_handle)
 {
   std::lock_guard<std::recursive_mutex> lock(callbacks_->mutex_);
   auto it = std::find_if(
@@ -58,7 +58,7 @@ ParameterEventHandler::remove_parameter_event_callback(
 ParameterCallbackHandle::SharedPtr
 ParameterEventHandler::add_parameter_callback(
   const std::string & parameter_name,
-  ParameterCallbackType callback,
+  const ParameterCallbackType & callback,
   const std::string & node_name)
 {
   std::lock_guard<std::recursive_mutex> lock(callbacks_->mutex_);
@@ -74,13 +74,55 @@ ParameterEventHandler::add_parameter_callback(
   return handle;
 }
 
+bool
+ParameterEventHandler::configure_nodes_filter(const std::vector<std::string> & node_names)
+{
+  if (!event_subscription_->is_cft_supported()) {
+    return false;
+  }
+
+  if (node_names.empty()) {
+    // Clear content filter
+    event_subscription_->set_content_filter(std::string());
+    if (event_subscription_->is_cft_enabled()) {
+      return false;
+    }
+    return true;
+  }
+
+  std::string filter_expression;
+  size_t total = node_names.size();
+  for (size_t i = 0; i < total; ++i) {
+    filter_expression += "node = %" + std::to_string(i);
+    if (i < total - 1) {
+      filter_expression += " OR ";
+    }
+  }
+
+  // Enclose each node name in "'".
+  std::vector<std::string> quoted_node_names;
+  const std::string delim("'");
+  for (const auto & name : node_names) {
+    quoted_node_names.push_back(delim + resolve_path(name) + delim);
+  }
+
+  event_subscription_->set_content_filter(filter_expression, quoted_node_names);
+
+  return event_subscription_->is_cft_enabled();
+}
+
 void
 ParameterEventHandler::remove_parameter_callback(
-  ParameterCallbackHandle::SharedPtr callback_handle)
+  const ParameterCallbackHandle::SharedPtr & callback_handle)
 {
   std::lock_guard<std::recursive_mutex> lock(callbacks_->mutex_);
   auto handle = callback_handle.get();
-  auto & container = callbacks_->parameter_callbacks_[{handle->parameter_name, handle->node_name}];
+  auto container_it =
+    callbacks_->parameter_callbacks_.find({handle->parameter_name, handle->node_name});
+  if (container_it == callbacks_->parameter_callbacks_.end()) {
+    throw std::runtime_error("Callback doesn't exist");
+  }
+  auto & container = container_it->second;
   auto it = std::find_if(
     container.begin(),
     container.end(),
@@ -90,7 +132,7 @@ ParameterEventHandler::remove_parameter_callback(
   if (it != container.end()) {
     container.erase(it);
     if (container.empty()) {
-      callbacks_->parameter_callbacks_.erase({handle->parameter_name, handle->node_name});
+      callbacks_->parameter_callbacks_.erase(container_it);
     }
   } else {
     throw std::runtime_error("Callback doesn't exist");
@@ -169,10 +211,11 @@ ParameterEventHandler::Callbacks::event_callback(const rcl_interfaces::msg::Para
   for (auto it = parameter_callbacks_.begin(); it != parameter_callbacks_.end(); ++it) {
     rclcpp::Parameter p;
     if (get_parameter_from_event(event, p, it->first.first, it->first.second)) {
-      for (auto cb = it->second.begin(); cb != it->second.end(); ++cb) {
+      for (auto cb = it->second.begin(); cb != it->second.end(); ) {
         auto shared_handle = cb->lock();
         if (nullptr != shared_handle) {
           shared_handle->callback(p);
+          ++cb;
         } else {
           cb = it->second.erase(cb);
         }
@@ -180,10 +223,11 @@ ParameterEventHandler::Callbacks::event_callback(const rcl_interfaces::msg::Para
     }
   }
 
-  for (auto event_cb = event_callbacks_.begin(); event_cb != event_callbacks_.end(); ++event_cb) {
+  for (auto event_cb = event_callbacks_.begin(); event_cb != event_callbacks_.end(); ) {
     auto shared_event_handle = event_cb->lock();
     if (nullptr != shared_event_handle) {
       shared_event_handle->callback(event);
+      ++event_cb;
     } else {
       event_cb = event_callbacks_.erase(event_cb);
     }
@@ -193,20 +237,21 @@ ParameterEventHandler::Callbacks::event_callback(const rcl_interfaces::msg::Para
 std::string
 ParameterEventHandler::resolve_path(const std::string & path)
 {
-  std::string full_path;
-
-  if (path == "") {
-    full_path = node_base_->get_fully_qualified_name();
-  } else {
-    full_path = path;
-    if (*path.begin() != '/') {
-      auto ns = node_base_->get_namespace();
-      const std::vector<std::string> paths{ns, path};
-      full_path = (ns == std::string("/")) ? ns + path : rcpputils::join(paths, "/");
-    }
+  if (path.empty()) {
+    return node_base_->get_fully_qualified_name();
   }
 
-  return full_path;
+  if (*path.begin() != '/') {
+    auto ns = node_base_->get_namespace();
+    const std::vector<std::string> paths{ns, path};
+    if(ns == std::string("/")) {
+      return ns + path;
+    }
+
+    return rcpputils::join(paths, "/");
+  }
+
+  return path;
 }
 
 }  // namespace rclcpp

@@ -244,7 +244,7 @@ TEST(TestUtilities, remove_ros_arguments_rcl_parse_arguments_failed) {
   };
   int argc = sizeof(argv) / sizeof(const char *);
 
-  auto mock = mocking_utils::inject_on_return(
+  auto mock = mocking_utils::patch_and_return(
     "lib:rclcpp", rcl_parse_arguments, RCL_RET_ERROR);
   RCLCPP_EXPECT_THROW_EQ(
     rclcpp::remove_ros_arguments(argc, argv),

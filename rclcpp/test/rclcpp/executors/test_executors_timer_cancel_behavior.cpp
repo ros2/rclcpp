@@ -18,9 +18,11 @@
 #include <cmath>
 #include <cstdlib>
 #include <mutex>
+#include <sstream>
 #include <string>
 
 #include "rclcpp/node.hpp"
+#include "rclcpp/create_timer.hpp"
 #include "rclcpp/parameter_client.hpp"
 #include "rclcpp/utilities.hpp"
 
@@ -288,10 +290,11 @@ public:
 using MainExecutorTypes =
   ::testing::Types<
   rclcpp::executors::SingleThreadedExecutor,
-  rclcpp::executors::MultiThreadedExecutor>;
+  rclcpp::executors::MultiThreadedExecutor,
+  rclcpp::executors::EventsCBGExecutor>;
 
-// TODO(@fujitatomoya): this test excludes EventExecutor because it does not
-// support simulation time used for this test to relax the racy condition.
+// TODO(@fujitatomoya): this test excludes the deprecated EventsExecutor because it
+// does not support simulation time used for this test to relax the racy condition.
 // See more details for https://github.com/ros2/rclcpp/issues/2457.
 TYPED_TEST_SUITE(TestTimerCancelBehavior, MainExecutorTypes, ExecutorTypeNames);
 
