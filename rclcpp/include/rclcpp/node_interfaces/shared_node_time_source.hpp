@@ -15,8 +15,10 @@
 #ifndef RCLCPP__NODE_INTERFACES__SHARED_NODE_TIME_SOURCE_HPP_
 #define RCLCPP__NODE_INTERFACES__SHARED_NODE_TIME_SOURCE_HPP_
 
+#include "rclcpp/clock.hpp"
 #include "rclcpp/macros.hpp"
 #include "rclcpp/node_interfaces/node_clock_interface.hpp"
+#include "rclcpp/node_interfaces/node_parameters_interface.hpp"
 #include "rclcpp/node_interfaces/node_time_source_interface.hpp"
 #include "rclcpp/visibility_control.hpp"
 
@@ -31,6 +33,10 @@ namespace node_interfaces
  * detached when it is destroyed.
  * Passing this object as the time source of a further node shares the original time source:
  * the further node does not keep this node's clock attached.
+ *
+ * The node gets a `use_sim_time` parameter that mirrors the shared time source: it follows
+ * changes of `use_sim_time` on the node that owns the time source, and can not be set to a
+ * different value on this node.
  */
 class SharedNodeTimeSource : public NodeTimeSourceInterface
 {
@@ -41,13 +47,18 @@ public:
   /**
    * \param[in] time_source The time source to share, usually the one of another node.
    * \param[in] node_clock The clock interface of the node that shares the time source.
-   * \throws std::invalid_argument if time_source is null, or if the node's clock is not of
-   *   RCL_ROS_TIME type while the shared time source uses simulated time.
+   * \param[in] node_parameters The parameters interface of the node that shares the time
+   *   source, which gets the `use_sim_time` parameter.
+   * \throws std::invalid_argument if time_source is null, if the node's clock is not of
+   *   RCL_ROS_TIME type while the shared time source uses simulated time, or if the node has a
+   *   `use_sim_time` parameter (override) that is not a bool or differs from the shared time
+   *   source.
    */
   RCLCPP_PUBLIC
   SharedNodeTimeSource(
     NodeTimeSourceInterface::SharedPtr time_source,
-    NodeClockInterface::SharedPtr node_clock);
+    NodeClockInterface::SharedPtr node_clock,
+    NodeParametersInterface::SharedPtr node_parameters);
 
   RCLCPP_PUBLIC
   ~SharedNodeTimeSource() override;
@@ -71,6 +82,9 @@ private:
   /// The shared time source; never a SharedNodeTimeSource itself.
   NodeTimeSourceInterface::SharedPtr time_source_;
   NodeClockInterface::SharedPtr node_clock_;
+  NodeParametersInterface::SharedPtr node_parameters_;
+  OnSetParametersCallbackHandle::SharedPtr on_set_parameters_callback_;
+  rclcpp::JumpHandler::SharedPtr clock_change_handler_;
 };
 
 }  // namespace node_interfaces

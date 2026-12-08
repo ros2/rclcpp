@@ -108,7 +108,8 @@ LifecycleNode::LifecycleNode(
     rclcpp::node_interfaces::NodeTimeSourceInterface::SharedPtr(
       std::make_shared<rclcpp::node_interfaces::SharedNodeTimeSource>(
         options.time_source(),
-        node_clock_)) :
+        node_clock_,
+        node_parameters_)) :
     rclcpp::node_interfaces::NodeTimeSourceInterface::SharedPtr(
       std::make_shared<rclcpp::node_interfaces::NodeTimeSource>(
         node_base_,
