@@ -53,7 +53,12 @@ public:
   );
 
   RCLCPP_PUBLIC
-  void attachClock(rclcpp::node_interfaces::NodeClockInterface::SharedPtr clock);
+  void
+  attach_clock(rclcpp::node_interfaces::NodeClockInterface::SharedPtr node_clock) override;
+
+  RCLCPP_PUBLIC
+  void
+  detach_clock(rclcpp::node_interfaces::NodeClockInterface::SharedPtr node_clock) override;
 
   RCLCPP_PUBLIC
   virtual

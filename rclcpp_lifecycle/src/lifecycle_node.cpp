@@ -45,6 +45,7 @@
 #include "rclcpp/node_interfaces/node_topics.hpp"
 #include "rclcpp/node_interfaces/node_type_descriptions.hpp"
 #include "rclcpp/node_interfaces/node_waitables.hpp"
+#include "rclcpp/node_interfaces/shared_node_time_source.hpp"
 #include "rclcpp/parameter_service.hpp"
 #include "rclcpp/qos.hpp"
 
@@ -103,18 +104,22 @@ LifecycleNode::LifecycleNode(
       options.automatically_declare_parameters_from_overrides()
     )),
   node_time_source_(
-    options.time_source() ? options.time_source() :
-    std::make_shared<rclcpp::node_interfaces::NodeTimeSource>(
-      node_base_,
-      node_topics_,
-      node_graph_,
-      node_services_,
-      node_logging_,
-      node_clock_,
-      node_parameters_,
-      options.clock_qos(),
-      options.use_clock_thread()
-    )),
+    options.time_source() ?
+    rclcpp::node_interfaces::NodeTimeSourceInterface::SharedPtr(
+      std::make_shared<rclcpp::node_interfaces::SharedNodeTimeSource>(
+        options.time_source(),
+        node_clock_)) :
+    rclcpp::node_interfaces::NodeTimeSourceInterface::SharedPtr(
+      std::make_shared<rclcpp::node_interfaces::NodeTimeSource>(
+        node_base_,
+        node_topics_,
+        node_graph_,
+        node_services_,
+        node_logging_,
+        node_clock_,
+        node_parameters_,
+        options.clock_qos(),
+        options.use_clock_thread()))),
   node_type_descriptions_(new rclcpp::node_interfaces::NodeTypeDescriptions(
       node_base_,
       node_logging_,
@@ -122,13 +127,16 @@ LifecycleNode::LifecycleNode(
       node_services_
     )),
   node_waitables_(new rclcpp::node_interfaces::NodeWaitables(node_base_.get())),
-  node_options_(options),
+  // Keep the shared time source in the stored options rather than the one it was taken from,
+  // which may belong to another node sharing it and would keep that node's clock attached.
+  node_options_(
+    options.time_source() ?
+    rclcpp::NodeOptions(options).time_source(
+      std::static_pointer_cast<rclcpp::node_interfaces::SharedNodeTimeSource>(
+        node_time_source_)->get_shared_time_source()) :
+    options),
   impl_(new LifecycleNodeInterfaceImpl(node_base_, node_services_, node_logging_, node_clock_))
 {
-  // Avoid re-insertion if a TimeSource is not specified via NodeOptions
-  if (options.time_source()){
-    node_time_source_->attachClock(node_clock_);
-  }
   impl_->init(enable_communication_interface);
 
   register_on_configure(
