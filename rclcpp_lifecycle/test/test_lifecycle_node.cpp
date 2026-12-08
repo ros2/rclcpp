@@ -249,6 +249,23 @@ TEST_F(TestDefaultStateMachine, empty_initializer) {
   EXPECT_EQ(State::PRIMARY_STATE_UNCONFIGURED, test_node->get_current_state().id());
 }
 
+TEST_F(TestDefaultStateMachine, shared_time_source) {
+  auto owner = std::make_shared<rclcpp::Node>(
+    "owner", rclcpp::NodeOptions().parameter_overrides({{"use_sim_time", true}}));
+  auto test_node = std::make_shared<rclcpp_lifecycle::LifecycleNode>(
+    "testnode",
+    rclcpp::NodeOptions().time_source(owner->get_node_time_source_interface()));
+  EXPECT_TRUE(test_node->get_clock()->ros_time_is_active());
+  EXPECT_TRUE(test_node->get_parameter("use_sim_time").as_bool());
+  EXPECT_EQ(
+    owner->get_node_time_source_interface(),
+    test_node->get_node_options().time_source());
+
+  std::weak_ptr<rclcpp::Clock> clock = test_node->get_clock();
+  test_node.reset();
+  EXPECT_TRUE(clock.expired());
+}
+
 TEST_F(TestDefaultStateMachine, check_logger_services_exist) {
   // Logger level services are disabled
   {
