@@ -14,6 +14,9 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
+#include <thread>
+
 #include "rclcpp/node.hpp"
 #include "rclcpp/node_interfaces/node_type_descriptions.hpp"
 
@@ -88,6 +91,16 @@ TEST_F(TestNodeTypeDescriptions, enabled_creates_service)
 
   auto services = node.get_node_graph_interface()->get_service_names_and_types_by_node(
     "node", "/ns");
+
+  // The graph is updated asynchronously, wait for the service to show up.
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  while (services.find("/ns/node/get_type_description") == services.end() &&
+    std::chrono::steady_clock::now() < deadline)
+  {
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    services = node.get_node_graph_interface()->get_service_names_and_types_by_node(
+      "node", "/ns");
+  }
 
   EXPECT_TRUE(services.find("/ns/node/get_type_description") != services.end());
 }
