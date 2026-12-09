@@ -15,6 +15,11 @@
 #ifndef RCLCPP__EXCEPTIONS__EXCEPTIONS_HPP_
 #define RCLCPP__EXCEPTIONS__EXCEPTIONS_HPP_
 
+<<<<<<< HEAD
+=======
+#include <exception>
+#include <new>
+>>>>>>> 0eac803 (Include <exception> for std::exception_ptr in exceptions.hpp (#3475))
 #include <stdexcept>
 #include <string>
 #include <vector>
