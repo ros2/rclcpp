@@ -849,17 +849,18 @@ private:
     const SplittedSubscriptions & sub_ids) const;
 
   PublisherToSubscriptionIdsMap pub_to_subs_;
-  PublisherToSubscriptionIdsMap pub_to_generic_subs_;
   SubscriptionMap subscriptions_;
-  SubscriptionMap generic_subscriptions_;
-  std::unordered_map<uint64_t, rosidl_type_hash_t> generic_subscription_type_hashes_;
   PublisherMap publishers_;
   PublisherBufferMap publisher_buffers_;
-  std::unordered_map<uint64_t, SerializedBufferSnapshotFn> publisher_buffer_snapshots_;
 
   mutable std::shared_timed_mutex mutex_;
 
   GidToPublisherInfoMap gid_to_publisher_info_;
+
+  PublisherToSubscriptionIdsMap pub_to_generic_subs_;
+  SubscriptionMap generic_subscriptions_;
+  std::unordered_map<uint64_t, rosidl_type_hash_t> generic_subscription_type_hashes_;
+  std::unordered_map<uint64_t, SerializedBufferSnapshotFn> publisher_buffer_snapshots_;
 };
 
 }  // namespace experimental
