@@ -823,6 +823,9 @@ private:
   void
   provide_to_generic_subscriptions(uint64_t intra_process_publisher_id, const MessageT & message)
   {
+    if (pub_to_generic_subs_.empty()) {
+      return;
+    }
     auto publisher_it = pub_to_generic_subs_.find(intra_process_publisher_id);
     if (publisher_it == pub_to_generic_subs_.end() ||
       (publisher_it->second.take_shared_subscriptions.empty() &&
