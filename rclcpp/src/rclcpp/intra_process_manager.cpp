@@ -15,6 +15,7 @@
 #include "rclcpp/experimental/intra_process_manager.hpp"
 
 #include <atomic>
+#include <cstring>
 #include <memory>
 #include <mutex>
 #include <utility>
@@ -22,6 +23,23 @@
 
 namespace rclcpp
 {
+namespace
+{
+
+/// Type hash of a type support, with version ROSIDL_TYPE_HASH_VERSION_UNSET if there is none.
+rosidl_type_hash_t
+get_type_hash(const rosidl_message_type_support_t & type_support)
+{
+  if (type_support.get_type_hash_func) {
+    const rosidl_type_hash_t * hash = type_support.get_type_hash_func(&type_support);
+    if (hash) {
+      return *hash;
+    }
+  }
+  return rosidl_get_zero_initialized_type_hash();
+}
+
+}  // namespace
 namespace experimental
 {
 
@@ -88,7 +106,7 @@ IntraProcessManager::add_publisher(
     if (!subscription) {
       continue;
     }
-    if (can_communicate(publisher, subscription)) {
+    if (can_communicate_generic(publisher, pair.first, subscription)) {
       insert_generic_sub_id_for_pub(pair.first, pub_id, subscription->use_take_shared_method());
     }
   }
@@ -98,7 +116,8 @@ IntraProcessManager::add_publisher(
 
 uint64_t
 IntraProcessManager::add_generic_subscription(
-  const rclcpp::experimental::SubscriptionIntraProcessBase::SharedPtr & subscription)
+  const rclcpp::experimental::SubscriptionIntraProcessBase::SharedPtr & subscription,
+  const rosidl_message_type_support_t & type_support)
 {
   if (!std::dynamic_pointer_cast<GenericSubscriptionIntraProcessBuffer>(subscription)) {
     throw std::invalid_argument(
@@ -110,6 +129,7 @@ IntraProcessManager::add_generic_subscription(
   uint64_t sub_id = IntraProcessManager::get_next_unique_id();
 
   generic_subscriptions_[sub_id] = subscription;
+  generic_subscription_type_hashes_[sub_id] = get_type_hash(type_support);
 
   // adds the subscription id to all the matchable publishers
   for (auto & pair : publishers_) {
@@ -117,7 +137,7 @@ IntraProcessManager::add_generic_subscription(
     if (!publisher) {
       continue;
     }
-    if (!can_communicate(publisher, subscription)) {
+    if (!can_communicate_generic(publisher, sub_id, subscription)) {
       continue;
     }
     uint64_t pub_id = pair.first;
@@ -154,6 +174,7 @@ IntraProcessManager::remove_subscription(uint64_t intra_process_subscription_id)
 
   subscriptions_.erase(intra_process_subscription_id);
   generic_subscriptions_.erase(intra_process_subscription_id);
+  generic_subscription_type_hashes_.erase(intra_process_subscription_id);
 
   auto remove_sub_id = [intra_process_subscription_id](std::vector<uint64_t> & sub_ids)
     {
@@ -376,6 +397,34 @@ IntraProcessManager::add_serialized_msg_to_generic_buffers(
         std::make_unique<rclcpp::SerializedMessage>(*message));
     }
   }
+}
+
+bool
+IntraProcessManager::can_communicate_generic(
+  const rclcpp::PublisherBase::SharedPtr & pub,
+  uint64_t generic_sub_id,
+  const rclcpp::experimental::SubscriptionIntraProcessBase::SharedPtr & sub) const
+{
+  if (!can_communicate(pub, sub)) {
+    return false;
+  }
+
+  // Typed subscriptions with a different message type are rejected when the message is cast;
+  // generic ones would get the serialized message of another type, so compare the type hashes.
+  // If either type support has no type hash, the type can't be checked.
+  auto sub_hash_it = generic_subscription_type_hashes_.find(generic_sub_id);
+  if (sub_hash_it == generic_subscription_type_hashes_.end()) {
+    return true;
+  }
+  const rosidl_type_hash_t & sub_hash = sub_hash_it->second;
+  const rosidl_type_hash_t pub_hash = get_type_hash(pub->get_message_type_support_handle());
+  if (sub_hash.version == ROSIDL_TYPE_HASH_VERSION_UNSET ||
+    pub_hash.version == ROSIDL_TYPE_HASH_VERSION_UNSET)
+  {
+    return true;
+  }
+  return sub_hash.version == pub_hash.version &&
+         std::memcmp(sub_hash.value, pub_hash.value, sizeof(sub_hash.value)) == 0;
 }
 
 bool

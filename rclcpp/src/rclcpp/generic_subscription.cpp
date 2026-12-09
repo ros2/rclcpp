@@ -75,7 +75,7 @@ GenericSubscription::setup_generic_intra_process(
   using rclcpp::experimental::IntraProcessManager;
   auto ipm = context->get_sub_context<IntraProcessManager>();
   uint64_t intra_process_subscription_id =
-    ipm->add_generic_subscription(subscription_intra_process_);
+    ipm->add_generic_subscription(subscription_intra_process_, get_message_type_support_handle());
   this->setup_intra_process(intra_process_subscription_id, ipm);
 }
 

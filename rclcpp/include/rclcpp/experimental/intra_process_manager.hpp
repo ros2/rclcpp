@@ -16,6 +16,8 @@
 #define RCLCPP__EXPERIMENTAL__INTRA_PROCESS_MANAGER_HPP_
 
 #include <rmw/types.h>
+#include <rosidl_runtime_c/message_type_support_struct.h>
+#include <rosidl_runtime_c/type_hash.h>
 
 #include <shared_mutex>
 
@@ -171,13 +173,19 @@ public:
    * If both the publisher and the subscription are transient local, the publisher's buffer
    * is replayed (serialized) to the new subscription, as it happens for typed subscriptions.
    *
+   * Unlike typed subscriptions, the message type can't be checked at compile time: a publisher
+   * is matched only if its type hash is equal to the subscription's one (or if either type
+   * support provides no type hash).
+   *
    * \param subscription the SubscriptionIntraProcess to register.
+   * \param type_support type support of the subscription's message type.
    * \return an unsigned 64-bit integer which is the subscription's unique id.
    */
   RCLCPP_PUBLIC
   uint64_t
   add_generic_subscription(
-    const rclcpp::experimental::SubscriptionIntraProcessBase::SharedPtr & subscription);
+    const rclcpp::experimental::SubscriptionIntraProcessBase::SharedPtr & subscription,
+    const rosidl_message_type_support_t & type_support);
 
   /// Unregister a subscription using the subscription's unique id.
   /**
@@ -546,6 +554,14 @@ private:
   void
   insert_generic_sub_id_for_pub(uint64_t sub_id, uint64_t pub_id, bool use_take_shared_method);
 
+  /// Check that a publisher can communicate with a generic subscription, message type included.
+  RCLCPP_PUBLIC
+  bool
+  can_communicate_generic(
+    const rclcpp::PublisherBase::SharedPtr & pub,
+    uint64_t generic_sub_id,
+    const rclcpp::experimental::SubscriptionIntraProcessBase::SharedPtr & sub) const;
+
   RCLCPP_PUBLIC
   bool
   can_communicate(
@@ -833,6 +849,7 @@ private:
   PublisherToSubscriptionIdsMap pub_to_generic_subs_;
   SubscriptionMap subscriptions_;
   SubscriptionMap generic_subscriptions_;
+  std::unordered_map<uint64_t, rosidl_type_hash_t> generic_subscription_type_hashes_;
   PublisherMap publishers_;
   PublisherBufferMap publisher_buffers_;
   std::unordered_map<uint64_t, SerializedBufferSnapshotFn> publisher_buffer_snapshots_;

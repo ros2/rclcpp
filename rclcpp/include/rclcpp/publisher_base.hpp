@@ -185,6 +185,11 @@ public:
   rclcpp::QoS
   get_actual_qos() const;
 
+  /// Get the type support handle of the published message type.
+  RCLCPP_PUBLIC
+  const rosidl_message_type_support_t &
+  get_message_type_support_handle() const;
+
   /// Check if publisher instance can loan messages.
   /**
    * Depending on the middleware and the message type, this will return true if the middleware
