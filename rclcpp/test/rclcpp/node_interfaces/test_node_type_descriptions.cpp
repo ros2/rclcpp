@@ -15,10 +15,42 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
-#include <thread>
+#include <map>
+#include <stdexcept>
+#include <string>
+#include <vector>
 
 #include "rclcpp/node.hpp"
 #include "rclcpp/node_interfaces/node_type_descriptions.hpp"
+
+namespace
+{
+
+// The graph is updated asynchronously: query it until the node has been discovered and
+// done() accepts its services, or until the timeout expires.
+template<typename Predicate>
+bool wait_for_node_services(rclcpp::Node & node, Predicate done)
+{
+  auto graph = node.get_node_graph_interface();
+  auto event = graph->get_graph_event();
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  do {
+    event->check_and_clear();
+    try {
+      if (done(graph->get_service_names_and_types_by_node("node", "/ns"))) {
+        return true;
+      }
+    } catch (const std::runtime_error &) {
+      // The node is not in the graph yet.
+    }
+    graph->wait_for_graph_change(event, std::chrono::milliseconds(100));
+  } while (std::chrono::steady_clock::now() < deadline);
+  return false;
+}
+
+using Services = std::map<std::string, std::vector<std::string>>;
+
+}  // namespace
 
 class TestNodeTypeDescriptions : public ::testing::Test
 {
@@ -78,9 +110,11 @@ TEST_F(TestNodeTypeDescriptions, disabled_no_service)
   node_options.append_parameter_override("start_type_description_service", false);
   rclcpp::Node node{"node", "ns", node_options};
 
-  auto services = node.get_node_graph_interface()->get_service_names_and_types_by_node(
-    "node", "/ns");
-  EXPECT_TRUE(services.find("/ns/node/get_type_description") == services.end());
+  EXPECT_TRUE(
+    wait_for_node_services(
+      node, [](const Services & services) {
+        return services.count("/ns/node/get_type_description") == 0;
+      }));
 }
 
 TEST_F(TestNodeTypeDescriptions, enabled_creates_service)
@@ -89,18 +123,9 @@ TEST_F(TestNodeTypeDescriptions, enabled_creates_service)
   node_options.append_parameter_override("start_type_description_service", true);
   rclcpp::Node node{"node", "ns", node_options};
 
-  auto services = node.get_node_graph_interface()->get_service_names_and_types_by_node(
-    "node", "/ns");
-
-  // The graph is updated asynchronously, wait for the service to show up.
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-  while (services.find("/ns/node/get_type_description") == services.end() &&
-    std::chrono::steady_clock::now() < deadline)
-  {
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    services = node.get_node_graph_interface()->get_service_names_and_types_by_node(
-      "node", "/ns");
-  }
-
-  EXPECT_TRUE(services.find("/ns/node/get_type_description") != services.end());
+  EXPECT_TRUE(
+    wait_for_node_services(
+      node, [](const Services & services) {
+        return services.count("/ns/node/get_type_description") != 0;
+      }));
 }
