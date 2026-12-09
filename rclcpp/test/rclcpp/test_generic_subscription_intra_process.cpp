@@ -17,16 +17,19 @@
 #include <chrono>
 #include <memory>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
 #include "test_msgs/msg/strings.hpp"
 
 #include "rclcpp/executors/single_threaded_executor.hpp"
+#include "rclcpp/generic_publisher.hpp"
 #include "rclcpp/generic_subscription.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp/serialization.hpp"
 #include "rclcpp/serialized_message.hpp"
+#include "rclcpp/wait_set.hpp"
 
 using namespace std::chrono_literals;
 
@@ -54,6 +57,17 @@ namespace
 {
 
 constexpr char kType[] = "test_msgs/msg/Strings";
+
+rclcpp::SerializedMessage
+serialize_string(const std::string & data)
+{
+  test_msgs::msg::Strings msg;
+  msg.string_value = data;
+  rclcpp::SerializedMessage serialized_message;
+  rclcpp::Serialization<test_msgs::msg::Strings> serializer;
+  serializer.serialize_message(&msg, &serialized_message);
+  return serialized_message;
+}
 
 std::string
 deserialize_string(const rclcpp::SerializedMessage & serialized_message)
@@ -356,4 +370,127 @@ TEST_F(TestGenericSubscriptionIntraProcess, subscription_and_publisher_lifetime)
   pub2->publish(make_msg("second publisher"));
   ASSERT_TRUE(spin_until([&]() {return !received.data.empty();}));
   EXPECT_EQ((std::vector<std::string>{"second publisher"}), received.data);
+}
+
+TEST_F(TestGenericSubscriptionIntraProcess, const_ref_callback)
+{
+  auto pub = node_->create_publisher<test_msgs::msg::Strings>(topic_, 10);
+  Received received;
+  auto sub = node_->create_generic_subscription(
+    topic_, kType, rclcpp::QoS(10),
+    [&received](const rclcpp::SerializedMessage & msg, const rclcpp::MessageInfo & info) {
+      received.add(msg, info);
+    });
+  EXPECT_EQ(1u, pub->get_intra_process_subscription_count());
+
+  pub->publish(make_msg("const ref 1"));
+  test_msgs::msg::Strings msg;
+  msg.string_value = "const ref 2";
+  pub->publish(msg);
+  ASSERT_TRUE(spin_until([&]() {return received.data.size() >= 2;}));
+  EXPECT_EQ((std::vector<std::string>{"const ref 1", "const ref 2"}), received.data);
+  EXPECT_EQ((std::vector<bool>{true, true}), received.from_intra_process);
+}
+
+TEST_F(TestGenericSubscriptionIntraProcess, generic_publisher_and_generic_subscription)
+{
+  // GenericPublisher has no intra-process support: messages go through the middleware,
+  // and must not be dropped as intra-process duplicates.
+  auto pub = node_->create_generic_publisher(topic_, kType, rclcpp::QoS(10));
+  Received received;
+  auto sub = create_shared_generic_sub(received);
+  ASSERT_TRUE(spin_until([&]() {return pub->get_subscription_count() >= 1;}));
+
+  pub->publish(serialize_string("generic 1"));
+  pub->publish(serialize_string("generic 2"));
+  ASSERT_TRUE(spin_until([&]() {return received.data.size() >= 2;}));
+  EXPECT_EQ((std::vector<std::string>{"generic 1", "generic 2"}), received.data);
+  EXPECT_EQ((std::vector<bool>{false, false}), received.from_intra_process);
+}
+
+TEST_F(TestGenericSubscriptionIntraProcess, incompatible_qos)
+{
+  const auto pub_qos = rclcpp::QoS(10).best_effort();
+  const auto sub_qos = rclcpp::QoS(10).reliable();
+  if (rclcpp::qos_check_compatible(pub_qos, sub_qos).compatibility !=
+    rclcpp::QoSCompatibility::Error)
+  {
+    GTEST_SKIP() << "the middleware considers best effort and reliable compatible";
+  }
+  auto pub = node_->create_publisher<test_msgs::msg::Strings>(topic_, pub_qos);
+  Received received;
+  auto sub = create_shared_generic_sub(received, sub_qos);
+  EXPECT_EQ(0u, pub->get_intra_process_subscription_count());
+
+  pub->publish(make_msg("not delivered"));
+  EXPECT_FALSE(spin_until([&]() {return !received.data.empty();}, 500ms));
+}
+
+TEST_F(TestGenericSubscriptionIntraProcess, different_message_type)
+{
+  auto pub = node_->create_publisher<test_msgs::msg::Strings>(topic_, 10);
+  size_t intra_process_received = 0;
+  rclcpp::GenericSubscription::SharedPtr sub;
+  try {
+    sub = node_->create_generic_subscription(
+      topic_, "test_msgs/msg/BasicTypes", rclcpp::QoS(10),
+      [&intra_process_received](
+        std::shared_ptr<const rclcpp::SerializedMessage>, const rclcpp::MessageInfo & info) {
+        if (info.get_rmw_message_info().from_intra_process) {
+          ++intra_process_received;
+        }
+      });
+  } catch (const std::exception & e) {
+    GTEST_SKIP() << "the middleware rejects two types on the same topic: " << e.what();
+  }
+  EXPECT_EQ(0u, pub->get_intra_process_subscription_count());
+
+  pub->publish(make_msg("wrong type"));
+  EXPECT_FALSE(spin_until([&]() {return intra_process_received > 0;}, 500ms));
+}
+
+TEST_F(TestGenericSubscriptionIntraProcess, take_serialized_drops_intra_process_copy)
+{
+  // A node that is not spun, so that the subscription can be used with a wait set.
+  auto wait_set_node = std::make_shared<rclcpp::Node>(
+    "generic_ipc_wait_set_node",
+    rclcpp::NodeOptions().start_parameter_event_publisher(false).use_intra_process_comms(true));
+  auto sub = wait_set_node->create_generic_subscription(
+    topic_, kType, rclcpp::QoS(10),
+    [](std::shared_ptr<const rclcpp::SerializedMessage>) {});
+  auto intra_pub = wait_set_node->create_publisher<test_msgs::msg::Strings>(topic_, 10);
+  auto generic_pub = wait_set_node->create_generic_publisher(topic_, kType, rclcpp::QoS(10));
+  EXPECT_EQ(1u, intra_pub->get_intra_process_subscription_count());
+  // An inter-process subscription, so that intra_pub also publishes through the middleware.
+  auto inter_process_node = std::make_shared<rclcpp::Node>(
+    "generic_ipc_inter_process_node",
+    rclcpp::NodeOptions().start_parameter_event_publisher(false).use_intra_process_comms(false));
+  auto inter_process_sub = inter_process_node->create_subscription<test_msgs::msg::Strings>(
+    topic_, 10, [](std::shared_ptr<const test_msgs::msg::Strings>) {});
+
+  rclcpp::WaitSet wait_set;
+  rclcpp::SubscriptionWaitSetMask mask;
+  mask.include_events = false;
+  mask.include_intra_process_waitable = false;
+  wait_set.add_subscription(sub, mask);
+
+  // Wait for discovery, so that the middleware copy is received.
+  const auto deadline = std::chrono::steady_clock::now() + 5s;
+  while (intra_pub->get_subscription_count() < 2 || generic_pub->get_subscription_count() < 2) {
+    ASSERT_LT(std::chrono::steady_clock::now(), deadline);
+    std::this_thread::sleep_for(10ms);
+  }
+
+  // The middleware copy of an intra-process message is dropped: it is delivered intra-process.
+  intra_pub->publish(make_msg("intra"));
+  ASSERT_EQ(rclcpp::WaitResultKind::Ready, wait_set.wait(5s).kind());
+  rclcpp::SerializedMessage serialized_message;
+  rclcpp::MessageInfo message_info;
+  EXPECT_FALSE(sub->take_serialized(serialized_message, message_info));
+
+  // Messages from publishers that are not intra-process are taken.
+  generic_pub->publish(serialize_string("inter"));
+  ASSERT_EQ(rclcpp::WaitResultKind::Ready, wait_set.wait(5s).kind());
+  ASSERT_TRUE(sub->take_serialized(serialized_message, message_info));
+  EXPECT_EQ("inter", deserialize_string(serialized_message));
 }
