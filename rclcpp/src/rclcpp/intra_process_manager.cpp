@@ -36,6 +36,14 @@ IntraProcessManager::~IntraProcessManager()
 uint64_t
 IntraProcessManager::add_publisher(
   const rclcpp::PublisherBase::SharedPtr & publisher,
+  const rclcpp::experimental::buffers::IntraProcessBufferBase::SharedPtr & buffer)
+{
+  return add_publisher(publisher, buffer, nullptr);
+}
+
+uint64_t
+IntraProcessManager::add_publisher(
+  const rclcpp::PublisherBase::SharedPtr & publisher,
   const rclcpp::experimental::buffers::IntraProcessBufferBase::SharedPtr & buffer,
   SerializedBufferSnapshotFn buffer_snapshot)
 {

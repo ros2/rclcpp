@@ -208,8 +208,26 @@ public:
   add_publisher(
     const rclcpp::PublisherBase::SharedPtr & publisher,
     const rclcpp::experimental::buffers::IntraProcessBufferBase::SharedPtr & buffer =
-    rclcpp::experimental::buffers::IntraProcessBufferBase::SharedPtr(),
-    SerializedBufferSnapshotFn buffer_snapshot = nullptr);
+    rclcpp::experimental::buffers::IntraProcessBufferBase::SharedPtr());
+
+  /// Register a publisher with the manager, returns the publisher unique id.
+  /**
+   * Same as add_publisher(publisher, buffer), and in addition stores a function that
+   * serializes the publisher's transient local buffer, which is replayed to late-joining
+   * generic subscriptions.
+   *
+   * \param publisher publisher to be registered with the manager.
+   * \param buffer publisher's buffer to be stored if its duability is transient local.
+   * \param buffer_snapshot function returning a serialized copy of the buffer, see
+   *   make_serialized_buffer_snapshot().
+   * \return an unsigned 64-bit integer which is the publisher's unique id.
+   */
+  RCLCPP_PUBLIC
+  uint64_t
+  add_publisher(
+    const rclcpp::PublisherBase::SharedPtr & publisher,
+    const rclcpp::experimental::buffers::IntraProcessBufferBase::SharedPtr & buffer,
+    SerializedBufferSnapshotFn buffer_snapshot);
 
   /// Make a SerializedBufferSnapshotFn for a publisher's transient local buffer.
   /**
