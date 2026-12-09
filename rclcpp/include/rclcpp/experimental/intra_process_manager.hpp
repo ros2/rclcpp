@@ -108,7 +108,7 @@ public:
 
   /// Function returning a serialized copy of the messages in a transient local publisher buffer.
   using SerializedBufferSnapshotFn =
-    std::function<std::vector<std::shared_ptr<const rclcpp::SerializedMessage>>()>;
+    std::function<std::vector<std::unique_ptr<rclcpp::SerializedMessage>>()>;
 
   RCLCPP_PUBLIC
   IntraProcessManager();
@@ -258,7 +258,7 @@ public:
     }
     std::weak_ptr<buffers::IntraProcessBuffer<ROSMessageType, Alloc, Deleter>> weak_buffer = buffer;
     return [weak_buffer]() {
-             std::vector<std::shared_ptr<const rclcpp::SerializedMessage>> serialized;
+             std::vector<std::unique_ptr<rclcpp::SerializedMessage>> serialized;
              auto buffer = weak_buffer.lock();
              if (!buffer) {
                return serialized;

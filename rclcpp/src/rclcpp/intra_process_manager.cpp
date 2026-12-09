@@ -157,9 +157,8 @@ IntraProcessManager::add_generic_subscription(
       } else {
         only_this_sub.take_ownership_subscriptions.push_back(sub_id);
       }
-      for (const auto & serialized_message : snapshot_it->second()) {
-        add_serialized_msg_to_generic_buffers(
-          std::make_unique<rclcpp::SerializedMessage>(*serialized_message), only_this_sub);
+      for (auto & serialized_message : snapshot_it->second()) {
+        add_serialized_msg_to_generic_buffers(std::move(serialized_message), only_this_sub);
       }
     }
   }
