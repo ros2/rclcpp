@@ -139,7 +139,7 @@ std::string get_typesupport_library_path(
   }
 
   const std::string library_path = rcpputils::path_for_library(
-    (package_prefix / dynamic_library_folder).string(),
+    package_prefix / dynamic_library_folder,
     package_name + "__" + typesupport_identifier);
   if (library_path.empty()) {
     throw std::runtime_error(
@@ -154,7 +154,7 @@ get_typesupport_library(const std::string & type, const std::string & typesuppor
 {
   auto package_name = std::get<0>(extract_type_identifier(type));
   auto library_path = get_typesupport_library_path(package_name, typesupport_identifier);
-  return std::make_shared<rcpputils::SharedLibrary>(library_path);
+  return std::make_shared<rcpputils::SharedLibrary>(std::filesystem::path{library_path});
 }
 
 const rosidl_message_type_support_t * get_message_typesupport_handle(

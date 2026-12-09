@@ -2,6 +2,12 @@
 Changelog for package rclcpp_components
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+33.2.1 (2026-12-04)
+-------------------
+* Remove deprecated component_container\_{mt,isolated,event} (`#3447 <https://github.com/ros2/rclcpp/issues/3447>`_)
+* Remove custom ament_cppcheck usage. (`#3398 <https://github.com/ros2/rclcpp/issues/3398>`_)
+* Contributors: Chris Lalancette, Christophe Bedard
+
 33.2.0 (2026-10-30)
 -------------------
 * Destroy the executor before unloading component libraries (`#3319 <https://github.com/ros2/rclcpp/issues/3319>`_)

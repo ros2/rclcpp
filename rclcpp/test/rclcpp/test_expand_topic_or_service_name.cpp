@@ -123,7 +123,7 @@ TEST(TestExpandTopicOrServiceName, rcl_get_default_topic_name_substitution_fail)
 TEST(TestExpandTopicOrServiceName, rcl_get_default_topic_name_substitution_and_map_fini_fail) {
   auto mock = mocking_utils::patch_and_return(
     "lib:rclcpp", rcl_get_default_topic_name_substitutions, RCL_RET_ERROR);
-  auto mock2 = mocking_utils::patch_and_return(
+  auto mock2 = mocking_utils::inject_on_return(
     "lib:rclcpp", rcutils_string_map_fini, RCUTILS_RET_ERROR);
   RCLCPP_EXPECT_THROW_EQ(
     rclcpp::expand_topic_or_service_name("chatter", "node", "/ns"),
@@ -131,7 +131,7 @@ TEST(TestExpandTopicOrServiceName, rcl_get_default_topic_name_substitution_and_m
 }
 
 TEST(TestExpandTopicOrServiceName, rcutils_string_map_fini_fail_bad_alloc) {
-  auto mock = mocking_utils::patch_and_return(
+  auto mock = mocking_utils::inject_on_return(
     "lib:rclcpp", rcutils_string_map_fini, RCUTILS_RET_ERROR);
   RCLCPP_EXPECT_THROW_EQ(
     rclcpp::expand_topic_or_service_name("chatter", "node", "/ns"),

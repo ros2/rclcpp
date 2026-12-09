@@ -59,6 +59,7 @@ if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
   ament_lint_auto_find_test_dependencies()
 
+  find_package(mimick_vendor REQUIRED)
   find_package(performance_test_fixture REQUIRED)
 
   add_performance_test(
@@ -108,6 +109,16 @@ if(BUILD_TESTING)
   if(TARGET test_lifecycle_generic_subscription)
     target_link_libraries(
       test_lifecycle_generic_subscription
+      ${PROJECT_NAME}
+      rclcpp::rclcpp
+      test_msgs::test_msgs)
+  endif()
+  ament_add_gtest(
+    test_lifecycle_generic_publisher
+    test/test_lifecycle_generic_publisher.cpp)
+  if(TARGET test_lifecycle_generic_publisher)
+    target_link_libraries(
+      test_lifecycle_generic_publisher
       ${PROJECT_NAME}
       rclcpp::rclcpp
       test_msgs::test_msgs)

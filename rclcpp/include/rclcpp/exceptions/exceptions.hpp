@@ -15,6 +15,8 @@
 #ifndef RCLCPP__EXCEPTIONS__EXCEPTIONS_HPP_
 #define RCLCPP__EXCEPTIONS__EXCEPTIONS_HPP_
 
+#include <exception>
+#include <new>
 #include <stdexcept>
 #include <string>
 #include <vector>
