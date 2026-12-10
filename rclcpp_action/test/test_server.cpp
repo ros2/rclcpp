@@ -352,6 +352,61 @@ TEST_F(TestServer, handle_accepted_called)
   EXPECT_EQ(request->goal, *(received_handle->get_goal()));
 }
 
+TEST_F(TestServer, duplicate_goal_id_rejected)
+{
+  auto node = std::make_shared<rclcpp::Node>("duplicate_goal_node", "/rclcpp_action/duplicate");
+  const GoalUUID uuid{{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}};
+
+  int handle_goal_calls = 0;
+  auto handle_goal = [&handle_goal_calls](
+    const GoalUUID &, std::shared_ptr<const Fibonacci::Goal>)
+    {
+      ++handle_goal_calls;
+      return rclcpp_action::GoalResponse::ACCEPT_AND_EXECUTE;
+    };
+
+  using GoalHandle = rclcpp_action::ServerGoalHandle<Fibonacci>;
+  std::shared_ptr<GoalHandle> received_handle;
+  auto as = rclcpp_action::create_server<Fibonacci>(
+    node, "fibonacci",
+    handle_goal,
+    [](std::shared_ptr<GoalHandle>) {
+      return rclcpp_action::CancelResponse::REJECT;
+    },
+    [&received_handle](std::shared_ptr<GoalHandle> handle) {
+      received_handle = handle;
+    });
+  (void)as;
+
+  auto client = node->create_client<Fibonacci::Impl::SendGoalService>(
+    "fibonacci/_action/send_goal");
+  ASSERT_TRUE(client->wait_for_service(std::chrono::seconds(20)));
+
+  auto send_goal = [&]() {
+      auto request = std::make_shared<Fibonacci::Impl::SendGoalService::Request>();
+      request->goal_id.uuid = uuid;
+      auto future = client->async_send_request(request);
+      EXPECT_EQ(
+        rclcpp::FutureReturnCode::SUCCESS,
+        rclcpp::spin_until_future_complete(node, future));
+      return future.get()->accepted;
+    };
+
+  // First request is accepted
+  EXPECT_TRUE(send_goal());
+  ASSERT_TRUE(received_handle);
+  EXPECT_EQ(1, handle_goal_calls);
+
+  // Same goal ID while the goal is active: rejected, user callback not called
+  EXPECT_FALSE(send_goal());
+  EXPECT_EQ(1, handle_goal_calls);
+
+  // Same goal ID after the goal finished (result still kept): still rejected
+  received_handle->succeed(std::make_shared<Fibonacci::Result>());
+  EXPECT_FALSE(send_goal());
+  EXPECT_EQ(1, handle_goal_calls);
+}
+
 TEST_F(TestServer, handle_cancel_called)
 {
   auto node = std::make_shared<rclcpp::Node>("handle_cancel_node", "/rclcpp_action/handle_cancel");
