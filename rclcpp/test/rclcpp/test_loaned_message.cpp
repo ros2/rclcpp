@@ -14,6 +14,7 @@
 
 #include <gtest/gtest.h>
 #include <cstdlib>
+#include <new>
 #include <memory>
 #include <type_traits>
 #include <utility>
@@ -45,12 +46,22 @@ struct TestAllocator
 
   T * allocate(size_t n)
   {
-    return static_cast<T *>(std::malloc(n * sizeof(T)));
+    void * p = std::malloc(n * sizeof(T));
+    if (!p) {
+      throw std::bad_alloc();
+    }
+    return static_cast<T *>(p);
   }
 
   void deallocate(T * p, size_t)
   {
     std::free(p);
+  }
+
+  // Avoids the deprecated conversion of a C++ allocator to an rcl allocator.
+  rcl_allocator_t get_rcl_allocator()
+  {
+    return rcl_get_default_allocator();
   }
 
   template<typename U>
@@ -208,5 +219,7 @@ TEST_F(TestLoanedMessage, move_loaned_message_with_allocator) {
   ASSERT_TRUE(loaned_msgs[0].is_valid());
   loaned_msgs[0].get().float64_value = 42.0;
   pub->publish(std::move(loaned_msgs[0]));
-  EXPECT_FALSE(loaned_msgs[0].is_valid());
+  // The message is only handed over to the middleware if it can loan messages,
+  // otherwise a copy is published and the loaned message stays valid.
+  EXPECT_EQ(pub->can_loan_messages(), !loaned_msgs[0].is_valid());
 }
