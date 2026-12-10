@@ -126,11 +126,19 @@ AsyncParametersClient::get_parameters(
       std::vector<rclcpp::Parameter> parameters;
       auto & pvalues = cb_f.get()->values;
 
-      for (auto & pvalue : pvalues) {
-        auto i = static_cast<size_t>(&pvalue - &pvalues[0]);
+      // The response may have fewer values than requested names (e.g. undeclared parameters),
+      // but never more. Ignore the values that have no matching name.
+      if (pvalues.size() > request->names.size()) {
+        RCLCPP_WARN(
+          rclcpp::get_logger("rclcpp"),
+          "get_parameters response has %zu values for %zu names, ignoring the extra values",
+          pvalues.size(), request->names.size());
+      }
+      const size_t count = std::min(pvalues.size(), request->names.size());
+      for (size_t i = 0; i < count; ++i) {
         rcl_interfaces::msg::Parameter parameter;
         parameter.name = request->names[i];
-        parameter.value = pvalue;
+        parameter.value = pvalues[i];
         parameters.push_back(rclcpp::Parameter::from_parameter_msg(parameter));
       }
 

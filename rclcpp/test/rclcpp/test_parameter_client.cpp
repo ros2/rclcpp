@@ -22,6 +22,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "rclcpp/exceptions.hpp"
@@ -39,6 +40,7 @@
 #include "../utils/rclcpp_gtest_macros.hpp"
 
 #include "rcl_interfaces/msg/parameter_event.hpp"
+#include "rcl_interfaces/srv/get_parameters.hpp"
 
 using namespace std::chrono_literals;
 
@@ -303,6 +305,59 @@ TEST_F(TestParameterClient, async_parameter_get_parameters_allow_undeclared) {
     node_with_option, future, std::chrono::milliseconds(100));
   ASSERT_EQ(rclcpp::FutureReturnCode::SUCCESS, return_code);
   ASSERT_TRUE(callback_called);
+}
+
+/*
+  get_parameters with a response that has more values than requested names
+ */
+TEST_F(TestParameterClient, async_parameter_get_parameters_response_with_extra_values) {
+  auto remote_node = std::make_shared<rclcpp::Node>(
+    "remote_node", "/ns", rclcpp::NodeOptions().start_parameter_services(false));
+  auto service = remote_node->create_service<rcl_interfaces::srv::GetParameters>(
+    "/ns/remote_node/get_parameters",
+    [](
+      const std::shared_ptr<rcl_interfaces::srv::GetParameters::Request> request,
+      std::shared_ptr<rcl_interfaces::srv::GetParameters::Response> response)
+    {
+      response->values.resize(request->names.size() + 10);
+      for (auto & value : response->values) {
+        value.type = rcl_interfaces::msg::ParameterType::PARAMETER_INTEGER;
+        value.integer_value = 42;
+      }
+    });
+
+  // The other parameter services are only needed for wait_for_service().
+  auto add_empty_service = [&remote_node](auto service_type, const std::string & name) {
+      using ServiceT = typename decltype(service_type)::type;
+      return std::static_pointer_cast<rclcpp::ServiceBase>(
+        remote_node->create_service<ServiceT>(
+          "/ns/remote_node/" + name,
+          [](
+            const std::shared_ptr<typename ServiceT::Request>,
+            std::shared_ptr<typename ServiceT::Response>) {}));
+    };
+  std::vector<rclcpp::ServiceBase::SharedPtr> other_services{
+    add_empty_service(
+      std::common_type<rcl_interfaces::srv::GetParameterTypes>{}, "get_parameter_types"),
+    add_empty_service(std::common_type<rcl_interfaces::srv::SetParameters>{}, "set_parameters"),
+    add_empty_service(std::common_type<rcl_interfaces::srv::ListParameters>{}, "list_parameters"),
+    add_empty_service(
+      std::common_type<rcl_interfaces::srv::DescribeParameters>{}, "describe_parameters"),
+  };
+
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(remote_node);
+  executor.add_node(node);
+  auto asynchronous_client =
+    std::make_shared<rclcpp::AsyncParametersClient>(node, "/ns/remote_node");
+  ASSERT_TRUE(asynchronous_client->wait_for_service(10s));
+  auto future = asynchronous_client->get_parameters({"foo"});
+  ASSERT_EQ(
+    rclcpp::FutureReturnCode::SUCCESS, executor.spin_until_future_complete(future, 10s));
+  auto parameters = future.get();
+  ASSERT_EQ(parameters.size(), 1u);
+  EXPECT_EQ(parameters[0].get_name(), "foo");
+  EXPECT_EQ(parameters[0].as_int(), 42);
 }
 
 /*
