@@ -2,8 +2,8 @@
 Changelog for package rclcpp
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Forthcoming
------------
+32.0.7 (2026-12-10)
+-------------------
 * Include ``<new>`` for ``std::bad_alloc`` in ``exceptions.hpp`` (`#3472 <https://github.com/ros2/rclcpp/issues/3472>`_) (`#3474 <https://github.com/ros2/rclcpp/issues/3474>`_)
 * Contributors: Chris Lalancette, Claude Opus 5.5
 
