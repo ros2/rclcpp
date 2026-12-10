@@ -82,7 +82,7 @@ EventsCBGExecutor::EventsCBGExecutor(
   const rclcpp::ExecutorOptions & options,
   size_t number_of_threads,
   std::chrono::nanoseconds next_exec_timeout)
-: rclcpp::Executor(options),
+: rclcpp::Executor(options.context),
   scheduler(std::make_unique<cbg_executor::FirstInFirstOutScheduler>([this] () {
       needs_callback_group_resync = true;
   })),

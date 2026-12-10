@@ -20,6 +20,7 @@
 #include <thread>
 
 #include "rclcpp/context.hpp"
+#include "rclcpp/create_timer.hpp"
 #include "rclcpp/executors/events_cbg_executor/events_cbg_executor.hpp"
 #include "rclcpp/node.hpp"
 #include "rclcpp/utilities.hpp"
@@ -40,6 +41,10 @@ TEST(TestEventsCBGExecutorContext, timers_fire_with_own_context)
     "node", rclcpp::NodeOptions().context(context));
   std::atomic_int timer_calls{0};
   auto timer = node->create_wall_timer(1ms, [&timer_calls]() {timer_calls++;});
+  // A ROS time timer also waits for its clock to start, using the executor's context.
+  std::atomic_int ros_timer_calls{0};
+  auto ros_timer = rclcpp::create_timer(
+    node, node->get_clock(), rclcpp::Duration(1ms), [&ros_timer_calls]() {ros_timer_calls++;});
 
   rclcpp::ExecutorOptions options;
   options.context = context;
@@ -47,12 +52,15 @@ TEST(TestEventsCBGExecutorContext, timers_fire_with_own_context)
   executor.add_node(node);
   std::thread spin_thread([&executor]() {executor.spin();});
   auto start = std::chrono::steady_clock::now();
-  while (timer_calls < 5 && std::chrono::steady_clock::now() - start < 5s) {
+  while ((timer_calls < 5 || ros_timer_calls < 5) &&
+    std::chrono::steady_clock::now() - start < 5s)
+  {
     std::this_thread::sleep_for(10ms);
   }
   executor.cancel();
   spin_thread.join();
 
   EXPECT_GE(timer_calls.load(), 5);
+  EXPECT_GE(ros_timer_calls.load(), 5);
   context->shutdown("test done");
 }
