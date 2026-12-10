@@ -12,8 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include <dlfcn.h>
-
 #include <chrono>
 #include <memory>
 #include <mutex>
@@ -279,7 +277,7 @@ TEST_F(TestServer, on_ready_callback_alive_while_server_is_finalized)
 {
   auto node = std::make_shared<rclcpp::Node>("on_ready_fini_node", "/rclcpp_action/on_ready_fini");
 
-  // Record the callback handed to rcl for the goal service.
+  // Record the callback currently handed to rcl for the goal service.
   rcl_event_callback_t goal_service_cb = nullptr;
   const void * goal_service_user_data = nullptr;
   auto mock_set = mocking_utils::patch(
@@ -290,21 +288,34 @@ TEST_F(TestServer, on_ready_callback_alive_while_server_is_finalized)
       return RCL_RET_OK;
     });
 
-  // Keep a pointer to the real rcl_action_server_fini, to call it from the patch below.
-  using FiniT = rcl_ret_t (*)(rcl_action_server_t *, rcl_node_t *);
-  auto real_fini = reinterpret_cast<FiniT>(dlsym(RTLD_DEFAULT, "rcl_action_server_fini"));
-  ASSERT_NE(nullptr, real_fini);
+  // Set to true when the last copy of the on-ready callback is destroyed.
+  struct DestructionFlag
+  {
+    explicit DestructionFlag(bool & destroyed)
+    : destroyed(destroyed) {}
+    ~DestructionFlag() {destroyed = true;}
+    bool & destroyed;
+  };
+  bool on_ready_callback_destroyed = false;
 
-  // While the rcl action server is finalized, the middleware may still notify a new
-  // request, so the registered callback must still be valid at that point.
+  // While the rcl action server is finalized, the middleware may still notify a new request
+  // through the callback it was given, so that callback must still be safe to call.
+  bool notified_while_finalized = false;
   auto mock_fini = mocking_utils::patch(
     "lib:rclcpp_action", rcl_action_server_fini,
-    [&](rcl_action_server_t * server, rcl_node_t * rcl_node) {
+    ([&, real_fini = rcl_action_server_fini](rcl_action_server_t * server, rcl_node_t * rcl_node) {
       if (nullptr != goal_service_cb) {
-        goal_service_cb(goal_service_user_data, 1);
+        // Calling a destroyed callback is undefined behavior, so check for it first.
+        EXPECT_FALSE(on_ready_callback_destroyed && nullptr != goal_service_user_data) <<
+          "the middleware would call an already destroyed on-ready callback";
+        if (!on_ready_callback_destroyed || nullptr == goal_service_user_data) {
+          goal_service_cb(goal_service_user_data, 1);
+          notified_while_finalized = true;
+        }
       }
+      // real_fini was taken before the patch was applied (as inject_on_return does).
       return real_fini(server, rcl_node);
-    });
+    }));
 
   using GoalHandle = rclcpp_action::ServerGoalHandle<Fibonacci>;
   auto as = rclcpp_action::create_server<Fibonacci>(
@@ -318,12 +329,21 @@ TEST_F(TestServer, on_ready_callback_alive_while_server_is_finalized)
     [](std::shared_ptr<GoalHandle>) {});
 
   size_t on_ready_calls = 0;
-  as->set_on_ready_callback([&on_ready_calls](size_t, int) {++on_ready_calls;});
+  {
+    auto flag = std::make_shared<DestructionFlag>(on_ready_callback_destroyed);
+    as->set_on_ready_callback(
+      [flag, &on_ready_calls](size_t, int) {
+        ++on_ready_calls;
+      });
+  }
   ASSERT_NE(nullptr, goal_service_cb);
-  on_ready_calls = 0;
+  ASSERT_FALSE(on_ready_callback_destroyed);
 
   as.reset();
-  EXPECT_EQ(1u, on_ready_calls);
+  EXPECT_TRUE(on_ready_callback_destroyed);
+  EXPECT_TRUE(notified_while_finalized);
+  // The server is being destroyed, so the user's callback must not be called anymore.
+  EXPECT_EQ(0u, on_ready_calls);
 }
 
 TEST_F(TestServer, handle_goal_called)
