@@ -347,10 +347,6 @@ private:
   void
   execute_check_expired_goals();
 
-  /// Private implementation
-  /// \internal
-  std::unique_ptr<ServerBaseImpl> pimpl_;
-
   /// Set a std::function callback to be called when the specified entity is ready
   RCLCPP_ACTION_PUBLIC
   void
@@ -373,6 +369,14 @@ protected:
     const void * user_data);
 
   bool on_ready_callback_set_{false};
+
+private:
+  // It is important to declare pimpl_ after entity_type_to_on_ready_callback_,
+  // so on destruction the rcl action server is destroyed first. Otherwise, the
+  // rmw service callbacks would point to already destroyed std::function objects.
+  /// Private implementation
+  /// \internal
+  std::unique_ptr<ServerBaseImpl> pimpl_;
 };
 
 /// Action Server

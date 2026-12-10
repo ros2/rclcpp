@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <dlfcn.h>
+
 #include <chrono>
 #include <memory>
 #include <mutex>
@@ -271,6 +273,57 @@ TEST_F(TestServer, construction_and_destruction_sub_node)
       [](std::shared_ptr<GoalHandle>) {});
     (void)as;
   });
+}
+
+TEST_F(TestServer, on_ready_callback_alive_while_server_is_finalized)
+{
+  auto node = std::make_shared<rclcpp::Node>("on_ready_fini_node", "/rclcpp_action/on_ready_fini");
+
+  // Record the callback handed to rcl for the goal service.
+  rcl_event_callback_t goal_service_cb = nullptr;
+  const void * goal_service_user_data = nullptr;
+  auto mock_set = mocking_utils::patch(
+    "lib:rclcpp_action", rcl_action_server_set_goal_service_callback,
+    [&](const rcl_action_server_t *, rcl_event_callback_t cb, const void * user_data) {
+      goal_service_cb = cb;
+      goal_service_user_data = user_data;
+      return RCL_RET_OK;
+    });
+
+  // Keep a pointer to the real rcl_action_server_fini, to call it from the patch below.
+  using FiniT = rcl_ret_t (*)(rcl_action_server_t *, rcl_node_t *);
+  auto real_fini = reinterpret_cast<FiniT>(dlsym(RTLD_DEFAULT, "rcl_action_server_fini"));
+  ASSERT_NE(nullptr, real_fini);
+
+  // While the rcl action server is finalized, the middleware may still notify a new
+  // request, so the registered callback must still be valid at that point.
+  auto mock_fini = mocking_utils::patch(
+    "lib:rclcpp_action", rcl_action_server_fini,
+    [&](rcl_action_server_t * server, rcl_node_t * rcl_node) {
+      if (nullptr != goal_service_cb) {
+        goal_service_cb(goal_service_user_data, 1);
+      }
+      return real_fini(server, rcl_node);
+    });
+
+  using GoalHandle = rclcpp_action::ServerGoalHandle<Fibonacci>;
+  auto as = rclcpp_action::create_server<Fibonacci>(
+    node, "fibonacci",
+    [](const GoalUUID &, std::shared_ptr<const Fibonacci::Goal>) {
+      return rclcpp_action::GoalResponse::REJECT;
+    },
+    [](std::shared_ptr<GoalHandle>) {
+      return rclcpp_action::CancelResponse::REJECT;
+    },
+    [](std::shared_ptr<GoalHandle>) {});
+
+  size_t on_ready_calls = 0;
+  as->set_on_ready_callback([&on_ready_calls](size_t, int) {++on_ready_calls;});
+  ASSERT_NE(nullptr, goal_service_cb);
+  on_ready_calls = 0;
+
+  as.reset();
+  EXPECT_EQ(1u, on_ready_calls);
 }
 
 TEST_F(TestServer, handle_goal_called)
