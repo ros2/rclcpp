@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <map>
+#include <mutex>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -43,6 +44,19 @@ NodeGraph::NodeGraph(rclcpp::node_interfaces::NodeBaseInterface * node_base)
   graph_users_count_(0)
 {}
 
+namespace
+{
+// Serializes adding nodes to their graph listener in get_graph_event().
+// graph_mutex_ can't be used: the graph listener locks it while it holds its own nodes mutex,
+// which add_node() waits for. A new member mutex would change the layout of NodeGraph.
+std::mutex &
+graph_listener_add_mutex()
+{
+  static std::mutex mutex;
+  return mutex;
+}
+}  // namespace
+
 NodeGraph::~NodeGraph()
 {
   // Remove self from graph listener.
@@ -52,10 +66,13 @@ NodeGraph::~NodeGraph()
     // If it was already false, then it needs to now be removed.
     try {
       node_base_->get_context()->get_graph_listener()->remove_node(this);
-    } catch (const std::exception & exc) {
+    } catch (const rclcpp::graph_listener::NodeNotFoundError &) {
+      // Nothing to remove. Any other error is not caught: the graph listener could still
+      // hold a pointer to this node.
       RCLCPP_ERROR(
         rclcpp::get_logger("rclcpp"),
-        "Failed to remove node from graph listener in destructor: %s", exc.what());
+        "Node '%s' was not found in the graph listener on destruction",
+        node_base_->get_fully_qualified_name());
     }
   }
 }
@@ -602,17 +619,17 @@ NodeGraph::get_graph_event()
     graph_events_.push_back(event);
     graph_users_count_++;
   }
-  // on first call, add node to graph_listener_
-  if (should_add_to_graph_listener_.exchange(false)) {
-    try {
-      node_base_->get_context()->get_graph_listener()->add_node(this);
-    } catch (...) {
-      // The node was not added (e.g. the graph listener is already shut down),
-      // so it must not be removed from the graph listener on destruction.
-      should_add_to_graph_listener_.store(true);
-      throw;
+  // On first call, add the node to the graph listener. The flag is cleared only once the node
+  // was added: if adding it fails (e.g. the graph listener is already shut down), the node is
+  // not removed from the graph listener on destruction, and the next call tries again.
+  if (should_add_to_graph_listener_.load()) {
+    std::lock_guard<std::mutex> add_lock(graph_listener_add_mutex());
+    if (should_add_to_graph_listener_.load()) {
+      auto graph_listener = node_base_->get_context()->get_graph_listener();
+      graph_listener->add_node(this);
+      should_add_to_graph_listener_.store(false);
+      graph_listener->start_if_not_started();
     }
-    node_base_->get_context()->get_graph_listener()->start_if_not_started();
   }
   return event;
 }

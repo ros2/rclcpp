@@ -203,6 +203,10 @@ TEST_F(TestNodeGraph, get_graph_event_after_shutdown)
   EXPECT_THROW(
     node->get_node_graph_interface()->get_graph_event(),
     rclcpp::graph_listener::GraphListenerShutdownError);
+  // The node is still not added, so the next call tries again and fails the same way.
+  EXPECT_THROW(
+    node->get_node_graph_interface()->get_graph_event(),
+    rclcpp::graph_listener::GraphListenerShutdownError);
 
   // The node was never added to the graph listener, so destroying it must not fail.
   EXPECT_NO_THROW(node.reset());
