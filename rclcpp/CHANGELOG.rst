@@ -2,6 +2,11 @@
 Changelog for package rclcpp
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+32.0.7 (2026-12-10)
+-------------------
+* Include ``<new>`` for ``std::bad_alloc`` in ``exceptions.hpp`` (`#3472 <https://github.com/ros2/rclcpp/issues/3472>`_) (`#3474 <https://github.com/ros2/rclcpp/issues/3474>`_)
+* Contributors: Chris Lalancette, Claude Opus 5.5
+
 32.0.6 (2026-12-09)
 -------------------
 * fix: Fix use-after-free of removed timers in EventsCBGExecutor (backport `#3315 <https://github.com/ros2/rclcpp/issues/3315>`_, `#3424 <https://github.com/ros2/rclcpp/issues/3424>`_) (`#3440 <https://github.com/ros2/rclcpp/issues/3440>`_)
