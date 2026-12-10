@@ -2,6 +2,16 @@
 Changelog for package rclcpp
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+Forthcoming
+-----------
+* Include <exception> for std::exception_ptr in exceptions.hpp (`#3475 <https://github.com/ros2/rclcpp/issues/3475>`_)
+* Include <new> for std::bad_alloc in exceptions.hpp (`#3472 <https://github.com/ros2/rclcpp/issues/3472>`_)
+  RCLBadAlloc derives from std::bad_alloc, which is declared in <new>.
+  exceptions.hpp only got it transitively through other standard headers,
+  which the standard doesn't guarantee.
+  Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+* Contributors: Chris Lalancette, Michael Carroll
+
 33.2.1 (2026-12-04)
 -------------------
 * Use std::filesystem::path overloads from rcpputils (`#3469 <https://github.com/ros2/rclcpp/issues/3469>`_)

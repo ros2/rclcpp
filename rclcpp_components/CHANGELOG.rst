@@ -2,6 +2,9 @@
 Changelog for package rclcpp_components
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+Forthcoming
+-----------
+
 33.2.1 (2026-12-04)
 -------------------
 * Remove deprecated component_container\_{mt,isolated,event} (`#3447 <https://github.com/ros2/rclcpp/issues/3447>`_)

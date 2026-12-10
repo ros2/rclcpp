@@ -3,6 +3,9 @@ Changelog for package rclcpp_action
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 
+Forthcoming
+-----------
+
 33.2.1 (2026-12-04)
 -------------------
 * Release wait sets and clients that the tests leak (`#3455 <https://github.com/ros2/rclcpp/issues/3455>`_)
