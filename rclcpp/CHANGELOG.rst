@@ -2,8 +2,8 @@
 Changelog for package rclcpp
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Forthcoming
------------
+32.0.6 (2026-12-09)
+-------------------
 * fix: Fix use-after-free of removed timers in EventsCBGExecutor (backport `#3315 <https://github.com/ros2/rclcpp/issues/3315>`_, `#3424 <https://github.com/ros2/rclcpp/issues/3424>`_) (`#3440 <https://github.com/ros2/rclcpp/issues/3440>`_)
   Co-authored-by: Skyler Medeiros <skye.galaxy@proton.me>
   Co-authored-by: Skyler Medeiros <skye@polymathrobotics.com>
