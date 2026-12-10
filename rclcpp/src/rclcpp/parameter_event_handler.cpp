@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <algorithm>
 #include <functional>
 #include <memory>
 #include <string>
@@ -208,13 +209,16 @@ ParameterEventHandler::Callbacks::event_callback(const rcl_interfaces::msg::Para
 {
   std::lock_guard<std::recursive_mutex> lock(mutex_);
 
+  // Collect the callbacks before calling them: a callback may add or remove callbacks
+  // (including itself), which would invalidate the iterators of the containers.
+  std::vector<std::pair<ParameterCallbackHandle::SharedPtr, rclcpp::Parameter>> parameter_cbs;
   for (auto it = parameter_callbacks_.begin(); it != parameter_callbacks_.end(); ++it) {
     rclcpp::Parameter p;
     if (get_parameter_from_event(event, p, it->first.first, it->first.second)) {
       for (auto cb = it->second.begin(); cb != it->second.end(); ) {
         auto shared_handle = cb->lock();
         if (nullptr != shared_handle) {
-          shared_handle->callback(p);
+          parameter_cbs.emplace_back(std::move(shared_handle), p);
           ++cb;
         } else {
           cb = it->second.erase(cb);
@@ -222,14 +226,36 @@ ParameterEventHandler::Callbacks::event_callback(const rcl_interfaces::msg::Para
       }
     }
   }
+  // Skip callbacks removed by an earlier callback of the same event.
+  auto is_registered = [this](const ParameterCallbackHandle::SharedPtr & handle) {
+      auto it = parameter_callbacks_.find({handle->parameter_name, handle->node_name});
+      return it != parameter_callbacks_.end() &&
+             std::any_of(
+        it->second.begin(), it->second.end(),
+        [&handle](const auto & weak_handle) {return weak_handle.lock() == handle;});
+    };
+  for (auto & [handle, parameter] : parameter_cbs) {
+    if (is_registered(handle)) {
+      handle->callback(parameter);
+    }
+  }
 
+  std::vector<ParameterEventCallbackHandle::SharedPtr> event_cbs;
   for (auto event_cb = event_callbacks_.begin(); event_cb != event_callbacks_.end(); ) {
     auto shared_event_handle = event_cb->lock();
     if (nullptr != shared_event_handle) {
-      shared_event_handle->callback(event);
+      event_cbs.emplace_back(std::move(shared_event_handle));
       ++event_cb;
     } else {
       event_cb = event_callbacks_.erase(event_cb);
+    }
+  }
+  for (auto & handle : event_cbs) {
+    bool registered = std::any_of(
+      event_callbacks_.begin(), event_callbacks_.end(),
+      [&handle](const auto & weak_handle) {return weak_handle.lock() == handle;});
+    if (registered) {
+      handle->callback(event);
     }
   }
 }
