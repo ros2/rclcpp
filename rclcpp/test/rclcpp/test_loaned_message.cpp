@@ -13,8 +13,11 @@
 // limitations under the License.
 
 #include <gtest/gtest.h>
+#include <cstdlib>
 #include <memory>
+#include <type_traits>
 #include <utility>
+#include <vector>
 
 #include <functional>
 
@@ -29,6 +32,45 @@
 
 using MessageT = test_msgs::msg::BasicTypes;
 using LoanedMessageT = rclcpp::LoanedMessage<MessageT>;
+
+template<typename T>
+struct TestAllocator
+{
+  using value_type = T;
+
+  TestAllocator() = default;
+
+  template<typename U>
+  TestAllocator(const TestAllocator<U> &) {}
+
+  T * allocate(size_t n)
+  {
+    return static_cast<T *>(std::malloc(n * sizeof(T)));
+  }
+
+  void deallocate(T * p, size_t)
+  {
+    std::free(p);
+  }
+
+  template<typename U>
+  struct rebind
+  {
+    using other = TestAllocator<U>;
+  };
+};
+
+template<typename T, typename U>
+bool operator==(const TestAllocator<T> &, const TestAllocator<U> &)
+{
+  return true;
+}
+
+template<typename T, typename U>
+bool operator!=(const TestAllocator<T> &, const TestAllocator<U> &)
+{
+  return false;
+}
 
 class TestLoanedMessage : public ::testing::Test
 {
@@ -147,4 +189,24 @@ TEST_F(TestLoanedMessage, move_loaned_message) {
   loaned_msg_moved_to.get().float32_value = 42.0f;
   ASSERT_EQ(42.0f, loaned_msg_moved_to.get().float32_value);
   SUCCEED();
+}
+
+TEST_F(TestLoanedMessage, move_loaned_message_with_allocator) {
+  using LoanedMessageWithAllocatorT = rclcpp::LoanedMessage<MessageT, TestAllocator<void>>;
+  // Like with the default allocator, a loaned message can be moved but not copied.
+  EXPECT_FALSE(std::is_copy_constructible_v<LoanedMessageWithAllocatorT>);
+  EXPECT_TRUE(std::is_move_constructible_v<LoanedMessageWithAllocatorT>);
+
+  auto node = std::make_shared<rclcpp::Node>("loaned_message_test_node");
+  rclcpp::PublisherOptionsWithAllocator<TestAllocator<void>> options;
+  options.allocator = std::make_shared<TestAllocator<void>>();
+  auto pub = node->create_publisher<MessageT, TestAllocator<void>>(
+    "loaned_message_test_topic", 1, options);
+
+  std::vector<LoanedMessageWithAllocatorT> loaned_msgs;
+  loaned_msgs.push_back(pub->borrow_loaned_message());
+  ASSERT_TRUE(loaned_msgs[0].is_valid());
+  loaned_msgs[0].get().float64_value = 42.0;
+  pub->publish(std::move(loaned_msgs[0]));
+  EXPECT_FALSE(loaned_msgs[0].is_valid());
 }
