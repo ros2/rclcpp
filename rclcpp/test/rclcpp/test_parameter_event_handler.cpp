@@ -526,6 +526,59 @@ TEST_F(TestNode, CallbackRemovedByEarlierCallbackIsNotCalled)
   param_handler->remove_parameter_event_callback(remover_event);
 }
 
+TEST_F(TestNode, CallbackReleasedByEarlierCallbackIsNotCalled)
+{
+  // Dropping the handle also unregisters a callback.
+  // Callbacks are called last-in-first, so "releaser" runs before "released".
+  int released_calls = 0;
+  auto released = param_handler->add_parameter_callback(
+    "my_int", [&released_calls](const rclcpp::Parameter &) {++released_calls;});
+  auto releaser = param_handler->add_parameter_callback(
+    "my_int", [&released](const rclcpp::Parameter &) {released.reset();});
+
+  int released_event_calls = 0;
+  auto released_event = param_handler->add_parameter_event_callback(
+    [&released_event_calls](const rcl_interfaces::msg::ParameterEvent &) {
+      ++released_event_calls;
+    });
+  auto releaser_event = param_handler->add_parameter_event_callback(
+    [&released_event](const rcl_interfaces::msg::ParameterEvent &) {released_event.reset();});
+
+  param_handler->test_event(same_node_int);
+  EXPECT_EQ(released_calls, 0);
+  EXPECT_EQ(released_event_calls, 0);
+
+  param_handler->remove_parameter_callback(releaser);
+  param_handler->remove_parameter_event_callback(releaser_event);
+}
+
+TEST_F(TestNode, CallbackReleasingItsOwnHandle)
+{
+  // The callback must stay alive while it runs, even if it drops its own handle.
+  auto name = std::make_shared<std::string>("my_int");
+  std::string seen;
+  rclcpp::ParameterCallbackHandle::SharedPtr handle;
+  handle = param_handler->add_parameter_callback(
+    "my_int", [&handle, &seen, name](const rclcpp::Parameter &) {
+      handle.reset();
+      seen = *name;
+    });
+
+  rclcpp::ParameterEventCallbackHandle::SharedPtr event_handle;
+  std::string event_seen;
+  event_handle = param_handler->add_parameter_event_callback(
+    [&event_handle, &event_seen, name](const rcl_interfaces::msg::ParameterEvent &) {
+      event_handle.reset();
+      event_seen = *name;
+    });
+
+  param_handler->test_event(same_node_int);
+  EXPECT_EQ(seen, "my_int");
+  EXPECT_EQ(event_seen, "my_int");
+  EXPECT_EQ(handle, nullptr);
+  EXPECT_EQ(event_handle, nullptr);
+}
+
 TEST_F(TestNode, LastInFirstCallForParameterCallbacks)
 {
   rclcpp::Time time_1;
