@@ -28,6 +28,7 @@
 #include "rclcpp/exceptions.hpp"
 #include "rclcpp/expand_topic_or_service_name.hpp"
 #include "rclcpp/graph_listener.hpp"
+#include "rclcpp/logging.hpp"
 #include "rclcpp/node_interfaces/node_graph_interface.hpp"
 #include "rclcpp/utilities.hpp"
 #include "rcpputils/scope_exit.hpp"
@@ -49,7 +50,13 @@ NodeGraph::~NodeGraph()
   // graph listener after checking that it was not here.
   if (!should_add_to_graph_listener_.exchange(false)) {
     // If it was already false, then it needs to now be removed.
-    node_base_->get_context()->get_graph_listener()->remove_node(this);
+    try {
+      node_base_->get_context()->get_graph_listener()->remove_node(this);
+    } catch (const std::exception & exc) {
+      RCLCPP_ERROR(
+        rclcpp::get_logger("rclcpp"),
+        "Failed to remove node from graph listener in destructor: %s", exc.what());
+    }
   }
 }
 
@@ -597,7 +604,14 @@ NodeGraph::get_graph_event()
   }
   // on first call, add node to graph_listener_
   if (should_add_to_graph_listener_.exchange(false)) {
-    node_base_->get_context()->get_graph_listener()->add_node(this);
+    try {
+      node_base_->get_context()->get_graph_listener()->add_node(this);
+    } catch (...) {
+      // The node was not added (e.g. the graph listener is already shut down),
+      // so it must not be removed from the graph listener on destruction.
+      should_add_to_graph_listener_.store(true);
+      throw;
+    }
     node_base_->get_context()->get_graph_listener()->start_if_not_started();
   }
   return event;
