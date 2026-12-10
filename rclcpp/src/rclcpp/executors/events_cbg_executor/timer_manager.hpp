@@ -151,7 +151,7 @@ class TimerQueue
 
 public:
   TimerQueue(rcl_clock_type_t timer_type, const rclcpp::Context::SharedPtr & context)
-  : timer_type(timer_type), clock_waiter(context)
+  : timer_type(timer_type), context_(context), clock_waiter(context)
   {
     // must be initialized here so that all class members
     // are initialized
@@ -501,7 +501,7 @@ private:
 
   void timer_thread()
   {
-    while (running && rclcpp::ok()) {
+    while (running && rclcpp::ok(context_)) {
       std::chrono::nanoseconds next_wakeup_time{};
       std::vector<std::function<void()>> ready_timer_callbacks;
       rclcpp::Clock::SharedPtr used_clock;
@@ -530,12 +530,12 @@ private:
 
       if(used_clock) {
         try {
-          used_clock->wait_until_started();
+          used_clock->wait_until_started(context_);
 
           std::unique_lock<std::mutex> l(clock_waiter.mutex());
           clock_waiter.wait_until(l, used_clock,
               rclcpp::Time(next_wakeup_time.count(), timer_type), [this] () -> bool {
-              return wake_up || rekey_pending_any || !running || !rclcpp::ok();
+              return wake_up || rekey_pending_any || !running || !rclcpp::ok(context_);
           });
           wake_up = false;
         } catch (const std::runtime_error &) {
@@ -546,13 +546,16 @@ private:
       } else {
         std::unique_lock l(mutex);
         thread_conditional.wait(l, [this]() {
-            return !running_timers.empty() || !running || !rclcpp::ok();
+            return !running_timers.empty() || !running || !rclcpp::ok(context_);
         });
       }
     }
   }
 
   rcl_clock_type_t timer_type;
+
+  // The executor's context, which is not necessarily the default one.
+  rclcpp::Context::SharedPtr context_;
 
   rclcpp::Clock::SharedPtr used_clock_for_timers;
 
