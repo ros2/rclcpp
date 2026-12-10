@@ -508,6 +508,11 @@ void
 Executor::execute_any_executable(AnyExecutable & any_exec)
 {
   if (cancel_requested_.load()) {
+    // The executable was taken but is not executed: release its callback group,
+    // otherwise a MutuallyExclusive group is never taken again.
+    if (any_exec.callback_group) {
+      any_exec.callback_group->can_be_taken_from().store(true);
+    }
     return;
   }
 
