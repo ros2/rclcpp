@@ -391,14 +391,21 @@ ClientBase::handle_goal_response(
   const rmw_request_id_t & response_header,
   std::shared_ptr<void> response)
 {
-  std::lock_guard<std::recursive_mutex> guard(pimpl_->goal_requests_mutex);
-  const int64_t & sequence_number = response_header.sequence_number;
-  if (pimpl_->pending_goal_responses.count(sequence_number) == 0) {
-    RCLCPP_ERROR(pimpl_->logger, "unknown goal response, ignoring...");
-    return;
+  std::map<int64_t, ResponseCallback>::node_type pending_goal_response;
+  {
+    std::lock_guard<std::recursive_mutex> guard(pimpl_->goal_requests_mutex);
+    const int64_t & sequence_number = response_header.sequence_number;
+    if (pimpl_->pending_goal_responses.count(sequence_number) == 0) {
+      RCLCPP_ERROR(pimpl_->logger, "unknown goal response, ignoring...");
+      return;
+    }
+    pending_goal_response =
+      pimpl_->pending_goal_responses.extract(sequence_number);
   }
-  pimpl_->pending_goal_responses[sequence_number](response);
-  pimpl_->pending_goal_responses.erase(sequence_number);
+  // Call the callback without holding the mutex, since it calls user callbacks
+  // that may use the client, e.g. to cancel a goal.
+  auto & response_callback = pending_goal_response.mapped();
+  response_callback(response);
 }
 
 void
@@ -454,14 +461,21 @@ ClientBase::handle_cancel_response(
   const rmw_request_id_t & response_header,
   std::shared_ptr<void> response)
 {
-  std::lock_guard<std::recursive_mutex> guard(pimpl_->cancel_requests_mutex);
-  const int64_t & sequence_number = response_header.sequence_number;
-  if (pimpl_->pending_cancel_responses.count(sequence_number) == 0) {
-    RCLCPP_ERROR(pimpl_->logger, "unknown cancel response, ignoring...");
-    return;
+  std::map<int64_t, ResponseCallback>::node_type pending_cancel_response;
+  {
+    std::lock_guard<std::recursive_mutex> guard(pimpl_->cancel_requests_mutex);
+    const int64_t & sequence_number = response_header.sequence_number;
+    if (pimpl_->pending_cancel_responses.count(sequence_number) == 0) {
+      RCLCPP_ERROR(pimpl_->logger, "unknown cancel response, ignoring...");
+      return;
+    }
+    pending_cancel_response =
+      pimpl_->pending_cancel_responses.extract(sequence_number);
   }
-  pimpl_->pending_cancel_responses[sequence_number](response);
-  pimpl_->pending_cancel_responses.erase(sequence_number);
+  // Call the callback without holding the mutex, since it calls user callbacks
+  // that may use the client, e.g. to send a new goal.
+  auto & response_callback = pending_cancel_response.mapped();
+  response_callback(response);
 }
 
 void
