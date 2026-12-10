@@ -2,8 +2,8 @@
 Changelog for package rclcpp
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Forthcoming
------------
+33.2.2 (2026-12-09)
+-------------------
 * Include <exception> for std::exception_ptr in exceptions.hpp (`#3475 <https://github.com/ros2/rclcpp/issues/3475>`_)
 * Include <new> for std::bad_alloc in exceptions.hpp (`#3472 <https://github.com/ros2/rclcpp/issues/3472>`_)
   RCLBadAlloc derives from std::bad_alloc, which is declared in <new>.
