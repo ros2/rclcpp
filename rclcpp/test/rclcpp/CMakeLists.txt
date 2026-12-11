@@ -542,6 +542,11 @@ ament_add_ros_isolated_gtest(test_events_cbg_executor_shutdown executors/test_ev
 if(TARGET test_events_cbg_executor_shutdown)
   target_link_libraries(test_events_cbg_executor_shutdown ${PROJECT_NAME})
 endif()
+ament_add_ros_isolated_gtest(test_events_cbg_executor_context executors/test_events_cbg_executor_context.cpp
+  APPEND_LIBRARY_DIRS "${append_library_dirs}")
+if(TARGET test_events_cbg_executor_context)
+  target_link_libraries(test_events_cbg_executor_context ${PROJECT_NAME})
+endif()
 
 ament_add_ros_isolated_gtest(test_events_cbg_executor_timer_removal
   executors/test_events_cbg_executor_timer_removal.cpp

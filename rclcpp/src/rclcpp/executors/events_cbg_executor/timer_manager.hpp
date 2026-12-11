@@ -71,6 +71,12 @@ public:
     context_->remove_on_shutdown_callback(shutdown_cb_handle_);
   }
 
+  const rclcpp::Context::SharedPtr &
+  get_context() const
+  {
+    return context_;
+  }
+
   bool
   wait_until(
     std::unique_lock<std::mutex> & lock, const rclcpp::Clock::SharedPtr & clock,
@@ -501,7 +507,9 @@ private:
 
   void timer_thread()
   {
-    while (running && rclcpp::ok()) {
+    // The executor's context, which is not necessarily the default one.
+    const rclcpp::Context::SharedPtr & context = clock_waiter.get_context();
+    while (running && rclcpp::ok(context)) {
       std::chrono::nanoseconds next_wakeup_time{};
       std::vector<std::function<void()>> ready_timer_callbacks;
       rclcpp::Clock::SharedPtr used_clock;
@@ -530,12 +538,12 @@ private:
 
       if(used_clock) {
         try {
-          used_clock->wait_until_started();
+          used_clock->wait_until_started(context);
 
           std::unique_lock<std::mutex> l(clock_waiter.mutex());
           clock_waiter.wait_until(l, used_clock,
-              rclcpp::Time(next_wakeup_time.count(), timer_type), [this] () -> bool {
-              return wake_up || rekey_pending_any || !running || !rclcpp::ok();
+              rclcpp::Time(next_wakeup_time.count(), timer_type), [this, &context] () -> bool {
+              return wake_up || rekey_pending_any || !running || !rclcpp::ok(context);
           });
           wake_up = false;
         } catch (const std::runtime_error &) {
@@ -545,8 +553,8 @@ private:
         }
       } else {
         std::unique_lock l(mutex);
-        thread_conditional.wait(l, [this]() {
-            return !running_timers.empty() || !running || !rclcpp::ok();
+        thread_conditional.wait(l, [this, &context]() {
+            return !running_timers.empty() || !running || !rclcpp::ok(context);
         });
       }
     }
