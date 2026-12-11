@@ -507,6 +507,15 @@ Executor::cancel()
 void
 Executor::execute_any_executable(AnyExecutable & any_exec)
 {
+  // Release the callback group when done, also if the executable is not executed because
+  // the executor was canceled. Otherwise a MutuallyExclusive group is never taken again.
+  RCPPUTILS_SCOPE_EXIT(
+  {
+    if (any_exec.callback_group) {
+      any_exec.callback_group->can_be_taken_from().store(true);
+    }
+  });
+
   if (cancel_requested_.load()) {
     return;
   }
@@ -531,9 +540,6 @@ Executor::execute_any_executable(AnyExecutable & any_exec)
     const std::shared_ptr<void> & const_data = any_exec.data;
     any_exec.waitable->execute(const_data);
   }
-
-  // Reset the callback_group, regardless of type
-  any_exec.callback_group->can_be_taken_from().store(true);
 }
 
 template<typename Taker, typename Handler>
