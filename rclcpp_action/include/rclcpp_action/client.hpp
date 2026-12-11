@@ -92,6 +92,9 @@ public:
      * Takes a single argument that is a goal handle shared pointer.
      * If the goal is accepted, then the pointer points to a valid goal handle.
      * If the goal is rejected, then pointer has the value `nullptr`.
+     *
+     * With a multi-threaded executor and a reentrant callback group, it may run at the same
+     * time as the goal response callbacks of other goals sent by this client.
      */
     GoalResponseCallback goal_response_callback;
 
@@ -293,6 +296,8 @@ public:
    * \param[in] goal_handle The goal handle requesting to be canceled.
    * \param[in] cancel_callback Optional callback that is called when the response is received.
    *   The callback takes one parameter: a shared pointer to the CancelResponse message.
+   *   With a multi-threaded executor and a reentrant callback group, it may run at the same
+   *   time as the callbacks of other cancel requests sent by this client.
    * \return A future to a CancelResponse message that is set when the request has been
    * acknowledged by an action server.
    * See
@@ -318,6 +323,8 @@ public:
   /**
    * \param[in] cancel_callback Optional callback that is called when the response is received.
    *   The callback takes one parameter: a shared pointer to the CancelResponse message.
+   *   With a multi-threaded executor and a reentrant callback group, it may run at the same
+   *   time as the callbacks of other cancel requests sent by this client.
    * \return A future to a CancelResponse message that is set when the request has been
    * acknowledged by an action server.
    * See
@@ -397,6 +404,8 @@ public:
    * \param[in] stamp The timestamp for the cancel goal request.
    * \param[in] cancel_callback Optional callback that is called when the response is received.
    *   The callback takes one parameter: a shared pointer to the CancelResponse message.
+   *   With a multi-threaded executor and a reentrant callback group, it may run at the same
+   *   time as the callbacks of other cancel requests sent by this client.
    * \return A future to a CancelResponse message that is set when the request has been
    * acknowledged by an action server.
    * See

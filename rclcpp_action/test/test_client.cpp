@@ -1139,6 +1139,72 @@ TEST_F(TestClientAgainstServer, deadlock_in_callbacks)
   EXPECT_TRUE(feedback_callback_called);
 }
 
+TEST_F(TestClientAgainstServer, cancel_callback_does_not_block_other_cancel_requests)
+{
+  auto action_client = rclcpp_action::create_client<ActionType>(client_node, action_name);
+  ASSERT_TRUE(action_client->wait_for_action_server(WAIT_FOR_SERVER_TIMEOUT));
+
+  ActionGoal goal;
+  goal.order = 5;
+  auto future_goal_handle1 = action_client->async_send_goal(goal);
+  dual_spin_until_future_complete(future_goal_handle1);
+  auto goal_handle1 = future_goal_handle1.get();
+  auto future_goal_handle2 = action_client->async_send_goal(goal);
+  dual_spin_until_future_complete(future_goal_handle2);
+  auto goal_handle2 = future_goal_handle2.get();
+
+  // While the cancel callback runs, another thread cancels another goal.
+  // Before, the client held a mutex while calling the callback, so the other thread
+  // blocked until the callback returned. The mutex is recursive, so using the client from
+  // the callback itself worked, but waiting in the callback for that other thread deadlocked.
+  std::thread other_thread;
+  std::promise<void> other_cancel_sent;
+  bool other_cancel_sent_during_callback = false;
+  auto future_cancel = action_client->async_cancel_goal(
+    goal_handle1,
+    [&](ActionCancelGoalResponse::SharedPtr) {
+      other_thread = std::thread(
+        [&]() {
+          action_client->async_cancel_goal(goal_handle2);
+          other_cancel_sent.set_value();
+        });
+      other_cancel_sent_during_callback =
+      std::future_status::ready == other_cancel_sent.get_future().wait_for(10s);
+    });
+  dual_spin_until_future_complete(future_cancel);
+  ASSERT_TRUE(other_thread.joinable());
+  other_thread.join();
+  EXPECT_TRUE(other_cancel_sent_during_callback);
+}
+
+TEST_F(TestClientAgainstServer, goal_response_callback_does_not_block_other_goal_requests)
+{
+  auto action_client = rclcpp_action::create_client<ActionType>(client_node, action_name);
+  ASSERT_TRUE(action_client->wait_for_action_server(WAIT_FOR_SERVER_TIMEOUT));
+
+  // While the goal response callback runs, another thread sends another goal.
+  std::thread other_thread;
+  std::promise<void> other_goal_sent;
+  bool other_goal_sent_during_callback = false;
+  ActionGoal goal;
+  goal.order = 5;
+  rclcpp_action::Client<ActionType>::SendGoalOptions options;
+  options.goal_response_callback = [&](ActionGoalHandle::SharedPtr) {
+      other_thread = std::thread(
+        [&]() {
+          action_client->async_send_goal(goal);
+          other_goal_sent.set_value();
+        });
+      other_goal_sent_during_callback =
+        std::future_status::ready == other_goal_sent.get_future().wait_for(10s);
+    };
+  auto future_goal_handle = action_client->async_send_goal(goal, options);
+  dual_spin_until_future_complete(future_goal_handle);
+  ASSERT_TRUE(other_thread.joinable());
+  other_thread.join();
+  EXPECT_TRUE(other_goal_sent_during_callback);
+}
+
 TEST_F(TestClientAgainstServer, send_rcl_errors)
 {
   auto action_client = rclcpp_action::create_client<ActionType>(client_node, action_name);
