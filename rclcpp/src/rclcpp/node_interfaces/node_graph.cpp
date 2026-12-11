@@ -28,6 +28,7 @@
 #include "rclcpp/exceptions.hpp"
 #include "rclcpp/expand_topic_or_service_name.hpp"
 #include "rclcpp/graph_listener.hpp"
+#include "rclcpp/logging.hpp"
 #include "rclcpp/node_interfaces/node_graph_interface.hpp"
 #include "rclcpp/utilities.hpp"
 #include "rcpputils/scope_exit.hpp"
@@ -49,7 +50,16 @@ NodeGraph::~NodeGraph()
   // graph listener after checking that it was not here.
   if (!should_add_to_graph_listener_.exchange(false)) {
     // If it was already false, then it needs to now be removed.
-    node_base_->get_context()->get_graph_listener()->remove_node(this);
+    try {
+      node_base_->get_context()->get_graph_listener()->remove_node(this);
+    } catch (const rclcpp::graph_listener::NodeNotFoundError &) {
+      // Nothing to remove. Any other error is not caught: the graph listener could still
+      // hold a pointer to this node.
+      RCLCPP_ERROR(
+        rclcpp::get_logger("rclcpp"),
+        "Node '%s' was not found in the graph listener on destruction",
+        node_base_->get_fully_qualified_name());
+    }
   }
 }
 
@@ -595,10 +605,19 @@ NodeGraph::get_graph_event()
     graph_events_.push_back(event);
     graph_users_count_++;
   }
-  // on first call, add node to graph_listener_
-  if (should_add_to_graph_listener_.exchange(false)) {
-    node_base_->get_context()->get_graph_listener()->add_node(this);
-    node_base_->get_context()->get_graph_listener()->start_if_not_started();
+  // On first call, add the node to the graph listener. The flag is cleared only once the node
+  // is in the graph listener: if adding it fails (e.g. the graph listener is already shut down),
+  // the node is not removed from the graph listener on destruction, and the next call tries again.
+  if (should_add_to_graph_listener_.load()) {
+    auto graph_listener = node_base_->get_context()->get_graph_listener();
+    try {
+      graph_listener->add_node(this);
+    } catch (const rclcpp::graph_listener::NodeAlreadyAddedError &) {
+      // Another thread added it first. add_node() only throws this once the node is in the
+      // graph listener, so this call can't return an event that is never set.
+    }
+    should_add_to_graph_listener_.store(false);
+    graph_listener->start_if_not_started();
   }
   return event;
 }
