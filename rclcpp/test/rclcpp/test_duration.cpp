@@ -132,6 +132,7 @@ TEST_F(TestDuration, overflows) {
   auto max = rclcpp::Duration::from_nanoseconds(std::numeric_limits<rcl_duration_value_t>::max());
   auto min = rclcpp::Duration::from_nanoseconds(std::numeric_limits<rcl_duration_value_t>::min());
 
+  rclcpp::Duration zero(0ns);
   rclcpp::Duration one(1ns);
   rclcpp::Duration negative_one(-1ns);
 
@@ -139,6 +140,12 @@ TEST_F(TestDuration, overflows) {
   EXPECT_THROW(min - one, std::underflow_error);
   EXPECT_THROW(negative_one + min, std::underflow_error);
   EXPECT_THROW(negative_one - max, std::underflow_error);
+  EXPECT_THROW(min + min, std::underflow_error);
+  EXPECT_THROW(zero - min, std::overflow_error);
+  EXPECT_THROW(min * (-1.0), std::overflow_error);
+  EXPECT_EQ((min * 1.0).nanoseconds(), min.nanoseconds());
+  EXPECT_EQ((min * 0.0).nanoseconds(), 0);
+  EXPECT_EQ((min - min).nanoseconds(), 0);
 
   rclcpp::Duration base_d = max * 0.3;
   EXPECT_THROW(base_d * 4, std::overflow_error);
