@@ -27,6 +27,7 @@
 #include "rclcpp/qos.hpp"
 #include "rmw/types.h"
 #include "rmw/qos_profiles.h"
+#include "rosidl_runtime_c/message_type_support_struct.h"
 
 // NOLINTNEXTLINE(build/include_order)
 #include <rcl_interfaces/msg/log.hpp>
@@ -202,6 +203,12 @@ public:
     return qos_profile.durability() == rclcpp::DurabilityPolicy::TransientLocal;
   }
 
+  const rosidl_message_type_support_t &
+  get_message_type_support_handle() const
+  {
+    return type_support_;
+  }
+
   const rmw_gid_t &
   get_gid() const
   {
@@ -227,6 +234,7 @@ private:
   std::string topic_name;
   rclcpp::QoS qos_profile;
   rmw_gid_t gid_;
+  rosidl_message_type_support_t type_support_{};
 };
 
 template<typename T, typename Alloc = std::allocator<void>>

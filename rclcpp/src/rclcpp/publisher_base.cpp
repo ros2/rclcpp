@@ -318,6 +318,12 @@ PublisherBase::get_actual_qos() const
   return rclcpp::QoS(rclcpp::QoSInitialization::from_rmw(*qos), *qos);
 }
 
+const rosidl_message_type_support_t &
+PublisherBase::get_message_type_support_handle() const
+{
+  return type_support_;
+}
+
 bool
 PublisherBase::assert_liveliness() const
 {
