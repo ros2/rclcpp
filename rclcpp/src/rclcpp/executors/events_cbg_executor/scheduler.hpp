@@ -14,6 +14,7 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -147,16 +148,22 @@ struct WorkerQueue
   }
 
   /**
-   * Removes all blocked workers from the queue and marks the queue as
-   * released. Returns the removed workers, the caller must unblock them
-   * after dropping the lock.
+   * Marks the queue as released, wakes up all blocked workers and removes
+   * them from the queue.
+   *
+   * The workers are unblocked while the caller still holds workers_mutex.
+   * This is what keeps them alive: a block_worker_thread_for() that timed
+   * out must take workers_mutex before it returns, so it cannot return and
+   * destroy its stack allocated Worker while the notification is still in
+   * progress.
    */
-  std::deque<Worker *> release_all_worker_threads()
+  void release_all_worker_threads()
   {
-    std::deque<Worker *> cpy;
-    cpy.swap(workers);
     release_workers = true;
-    return cpy;
+    for (Worker * worker : workers) {
+      worker->unblock_thread_safe();
+    }
+    workers.clear();
   }
 };
 
@@ -531,15 +538,59 @@ private:
     worker_queue.remove_worker_thread(worker);
   }
 
-  void release_all_worker_threads()
+  /*
+   * start_spin(), finish_spin() and cancel_spin() are the only functions
+   * that change the spinning and cancel state of the executor. Each of them
+   * holds workers_mutex, so each is a single step with respect to the other
+   * two and to a worker thread that is about to block. The two flags stay
+   * atomic, as they are also read without the lock.
+   */
+
+  /**
+   * Marks a spin as started. Returns false, and changes nothing, if a spin
+   * is already active.
+   *
+   * A release of the worker threads by a cancel_spin() during an earlier
+   * spin is reverted here. Otherwise it would be permanent, and every later
+   * spin would busy wait. A pending cancel request is left untouched: the
+   * caller checks it afterwards, so that a cancel requested before the spin
+   * ends this spin.
+   */
+  bool start_spin(std::atomic_bool & spinning)
   {
-    std::deque<Worker *> workers;
-    {
-      std::lock_guard lk(worker_queue.workers_mutex);
-      workers = worker_queue.release_all_worker_threads();
+    std::lock_guard lk(worker_queue.workers_mutex);
+    if (spinning.exchange(true)) {
+      return false;
     }
-    for(Worker * worker : workers) {
-      worker->unblock_thread_safe();
+    worker_queue.release_workers = false;
+    return true;
+  }
+
+  /**
+   * Marks the active spin as finished and consumes the cancel request, if
+   * there is one. A concurrent cancel_spin() either comes first and is
+   * consumed here, or comes second, finds no active spin and is kept for
+   * the next one. It can never see this spin as active and still cancel
+   * the next one.
+   */
+  void finish_spin(std::atomic_bool & spinning, std::atomic_bool & cancel_requested)
+  {
+    std::lock_guard lk(worker_queue.workers_mutex);
+    cancel_requested.store(false);
+    spinning.store(false);
+  }
+
+  /**
+   * Requests the active spin to return, or the next one if no spin is
+   * active. The worker threads are only released if a spin is active, as
+   * only that spin has workers that need to wake up.
+   */
+  void cancel_spin(const std::atomic_bool & spinning, std::atomic_bool & cancel_requested)
+  {
+    std::lock_guard lk(worker_queue.workers_mutex);
+    cancel_requested.store(true);
+    if (spinning.load()) {
+      worker_queue.release_all_worker_threads();
     }
   }
 

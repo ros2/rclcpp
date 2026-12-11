@@ -203,12 +203,10 @@ public:
     }
     std::chrono::nanoseconds timeout_left = timeout_ns;
 
-    if (spinning.exchange(true)) {
+    if (!start_spin()) {
       throw std::runtime_error("spin_until_future_complete() called while already spinning");
     }
-    RCPPUTILS_SCOPE_EXIT(
-      this->spinning.store(false);
-      this->cancel_requested_.store(false); );
+    RCPPUTILS_SCOPE_EXIT(this->finish_spin(); );
     if (cancel_requested_.load()) {
       return FutureReturnCode::INTERRUPTED;
     }
@@ -303,6 +301,25 @@ private:
 
   RCLCPP_PUBLIC
   void spin_once_internal(std::chrono::nanoseconds timeout);
+
+  /**
+   * Marks the executor as spinning and lets the worker threads block again
+   * after a cancel() of an earlier spin released them. A pending cancel
+   * request is kept, the caller has to check cancel_requested_ afterwards.
+   * Every spin function starts with this call and ends with finish_spin().
+   * Both are serialized with cancel().
+   * \return false if the executor is already spinning
+   */
+  RCLCPP_PUBLIC
+  bool start_spin();
+
+  /**
+   * Consumes a pending cancel request and marks the executor as not spinning
+   * in one step, so that a concurrent cancel() applies either to the spin
+   * that is finishing or to the next one, never to both.
+   */
+  RCLCPP_PUBLIC
+  void finish_spin();
 
   RCLCPP_DISABLE_COPY(EventsCBGExecutor)
 
