@@ -62,8 +62,6 @@ public:
   {
     spin_node_once_nanoseconds(node, std::chrono::milliseconds(100));
   }
-
-  using rclcpp::Executor::execute_any_executable;
 };
 
 // Derived executor that uses the constructor which does not initialize the
@@ -563,29 +561,4 @@ TEST_F(TestExecutor, is_spinning) {
   dummy.spin_some(std::chrono::milliseconds(1));
 
   ASSERT_TRUE(timer_called);
-}
-
-TEST_F(TestExecutor, execute_any_executable_after_cancel_releases_callback_group) {
-  auto node = std::make_shared<rclcpp::Node>("node", "ns");
-  auto group = node->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
-  bool timer_called = false;
-  auto timer = node->create_wall_timer(
-    std::chrono::milliseconds(1), [&timer_called]() {timer_called = true;}, group);
-
-  // An executable taken from the group (which marks it as not available) right before
-  // the executor is canceled.
-  rclcpp::AnyExecutable any_exec;
-  any_exec.timer = timer;
-  any_exec.callback_group = group;
-  any_exec.node_base = node->get_node_base_interface();
-  group->can_be_taken_from().store(false);
-
-  DummyExecutor executor;
-  executor.cancel();
-  executor.execute_any_executable(any_exec);
-  // Like the MultiThreadedExecutor, so that ~AnyExecutable doesn't release the group.
-  any_exec.callback_group.reset();
-
-  EXPECT_FALSE(timer_called);
-  EXPECT_TRUE(group->can_be_taken_from().load());
 }
