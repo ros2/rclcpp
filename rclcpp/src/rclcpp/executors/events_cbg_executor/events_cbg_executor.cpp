@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <algorithm>
 #include <chrono>
 #include <exception>
 #include <functional>
@@ -253,7 +254,8 @@ void EventsCBGExecutor::trigger_callback_group_sync()
   if (!spinning) {
     sync_callback_groups();
   } else {
-    scheduler->unblock_one_worker_thread();
+    // Make pending work visible to workers about to block.
+    scheduler->trigger_sync();
   }
 }
 
@@ -819,24 +821,26 @@ EventsCBGExecutor::remove_node(
   }
 
   {
-    std::lock_guard lock{added_nodes_mutex_};
-    added_nodes.erase(
-      std::remove_if(
-        added_nodes.begin(), added_nodes.end(), [&node_ptr](const auto & weak_ptr) {
-          const auto shr_ptr = weak_ptr.lock();
-          return shr_ptr && shr_ptr == node_ptr;
-        }), added_nodes.end());
-  }
-
-  node_ptr->for_each_callback_group(
-    [this](const rclcpp::CallbackGroup::SharedPtr & cbg)
+    std::lock_guard groups_lock{callback_groups_mutex};
     {
-      unregister_event_callbacks(cbg);
+      std::lock_guard nodes_lock{added_nodes_mutex_};
+      std::erase_if(added_nodes, [&node_ptr](const auto & weak_ptr) {
+        return weak_ptr.lock() == node_ptr;
+      });
     }
-  );
 
-  node_ptr->get_shared_notify_guard_condition()->set_on_trigger_callback(
+    // A remove and re-add can be coalesced into a single sync. Discard the old
+    // registrations now so that sync registers the node's entities again.
+    std::erase_if(
+      callback_groups, [&node_ptr](const CallbackGroupData & data) {
+        const auto group = data.callback_group.lock();
+        return group && data.origin == CallbackGroupData::Origin::Node &&
+               node_ptr->callback_group_in_node(group);
+      });
+
+    node_ptr->get_shared_notify_guard_condition()->set_on_trigger_callback(
       std::function<void(size_t)>());
+  }
 
   trigger_callback_group_sync();
 
