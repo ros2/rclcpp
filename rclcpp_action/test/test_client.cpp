@@ -1155,9 +1155,10 @@ TEST_F(TestClientAgainstServer, cancel_callback_does_not_block_other_cancel_requ
 
   // While the cancel callback runs, another thread cancels another goal.
   // Before, the client held a mutex while calling the callback, so the other thread
-  // blocked until the callback returned (and deadlocked if the callback used the client).
+  // blocked until the callback returned. The mutex is recursive, so using the client from
+  // the callback itself worked, but waiting in the callback for that other thread deadlocked.
   std::thread other_thread;
-  std::atomic<bool> other_cancel_sent{false};
+  std::promise<void> other_cancel_sent;
   bool other_cancel_sent_during_callback = false;
   auto future_cancel = action_client->async_cancel_goal(
     goal_handle1,
@@ -1165,15 +1166,13 @@ TEST_F(TestClientAgainstServer, cancel_callback_does_not_block_other_cancel_requ
       other_thread = std::thread(
         [&]() {
           action_client->async_cancel_goal(goal_handle2);
-          other_cancel_sent = true;
+          other_cancel_sent.set_value();
         });
-      auto start = std::chrono::steady_clock::now();
-      while (!other_cancel_sent && std::chrono::steady_clock::now() - start < 2s) {
-        std::this_thread::sleep_for(10ms);
-      }
-      other_cancel_sent_during_callback = other_cancel_sent;
+      other_cancel_sent_during_callback =
+      std::future_status::ready == other_cancel_sent.get_future().wait_for(10s);
     });
   dual_spin_until_future_complete(future_cancel);
+  ASSERT_TRUE(other_thread.joinable());
   other_thread.join();
   EXPECT_TRUE(other_cancel_sent_during_callback);
 }
@@ -1185,7 +1184,7 @@ TEST_F(TestClientAgainstServer, goal_response_callback_does_not_block_other_goal
 
   // While the goal response callback runs, another thread sends another goal.
   std::thread other_thread;
-  std::atomic<bool> other_goal_sent{false};
+  std::promise<void> other_goal_sent;
   bool other_goal_sent_during_callback = false;
   ActionGoal goal;
   goal.order = 5;
@@ -1194,16 +1193,14 @@ TEST_F(TestClientAgainstServer, goal_response_callback_does_not_block_other_goal
       other_thread = std::thread(
         [&]() {
           action_client->async_send_goal(goal);
-          other_goal_sent = true;
+          other_goal_sent.set_value();
         });
-      auto start = std::chrono::steady_clock::now();
-      while (!other_goal_sent && std::chrono::steady_clock::now() - start < 2s) {
-        std::this_thread::sleep_for(10ms);
-      }
-      other_goal_sent_during_callback = other_goal_sent;
+      other_goal_sent_during_callback =
+        std::future_status::ready == other_goal_sent.get_future().wait_for(10s);
     };
   auto future_goal_handle = action_client->async_send_goal(goal, options);
   dual_spin_until_future_complete(future_goal_handle);
+  ASSERT_TRUE(other_thread.joinable());
   other_thread.join();
   EXPECT_TRUE(other_goal_sent_during_callback);
 }
