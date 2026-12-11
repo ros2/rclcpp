@@ -464,6 +464,121 @@ TEST_F(TestNode, RemoveMissingParameterCallbackDoesNotAddEntry)
   EXPECT_EQ(param_handler->num_parameter_callbacks(), 0UL);
 }
 
+TEST_F(TestNode, CallbacksCanRemoveThemselves)
+{
+  // A parameter callback that removes itself; it is the only callback for "my_int",
+  // so removing it also erases the parameter entry being iterated.
+  int one_shot_calls = 0;
+  rclcpp::ParameterCallbackHandle::SharedPtr one_shot;
+  one_shot = param_handler->add_parameter_callback(
+    "my_int", [&](const rclcpp::Parameter &) {
+      ++one_shot_calls;
+      param_handler->remove_parameter_callback(one_shot);
+    });
+
+  // An event callback that removes itself, and another one that stays.
+  int one_shot_event_calls = 0;
+  int other_event_calls = 0;
+  auto other_event = param_handler->add_parameter_event_callback(
+    [&](const rcl_interfaces::msg::ParameterEvent &) {++other_event_calls;});
+  rclcpp::ParameterEventCallbackHandle::SharedPtr one_shot_event;
+  one_shot_event = param_handler->add_parameter_event_callback(
+    [&](const rcl_interfaces::msg::ParameterEvent &) {
+      ++one_shot_event_calls;
+      param_handler->remove_parameter_event_callback(one_shot_event);
+    });
+
+  param_handler->test_event(same_node_int);
+  param_handler->test_event(same_node_int);
+
+  EXPECT_EQ(one_shot_calls, 1);
+  EXPECT_EQ(one_shot_event_calls, 1);
+  EXPECT_EQ(other_event_calls, 2);
+  EXPECT_EQ(param_handler->num_parameter_callbacks(), 0UL);
+  EXPECT_EQ(param_handler->num_event_callbacks(), 1UL);
+  param_handler->remove_parameter_event_callback(other_event);
+}
+
+TEST_F(TestNode, CallbackRemovedByEarlierCallbackIsNotCalled)
+{
+  // Callbacks are called last-in-first, so "remover" runs before "removed".
+  int removed_calls = 0;
+  auto removed = param_handler->add_parameter_callback(
+    "my_int", [&removed_calls](const rclcpp::Parameter &) {++removed_calls;});
+  auto remover = param_handler->add_parameter_callback(
+    "my_int", [&](const rclcpp::Parameter &) {
+      param_handler->remove_parameter_callback(removed);
+    });
+
+  int removed_event_calls = 0;
+  auto removed_event = param_handler->add_parameter_event_callback(
+    [&removed_event_calls](const rcl_interfaces::msg::ParameterEvent &) {++removed_event_calls;});
+  auto remover_event = param_handler->add_parameter_event_callback(
+    [&](const rcl_interfaces::msg::ParameterEvent &) {
+      param_handler->remove_parameter_event_callback(removed_event);
+    });
+
+  param_handler->test_event(same_node_int);
+  EXPECT_EQ(removed_calls, 0);
+  EXPECT_EQ(removed_event_calls, 0);
+
+  param_handler->remove_parameter_callback(remover);
+  param_handler->remove_parameter_event_callback(remover_event);
+}
+
+TEST_F(TestNode, CallbackReleasedByEarlierCallbackIsNotCalled)
+{
+  // Dropping the handle also unregisters a callback.
+  // Callbacks are called last-in-first, so "releaser" runs before "released".
+  int released_calls = 0;
+  auto released = param_handler->add_parameter_callback(
+    "my_int", [&released_calls](const rclcpp::Parameter &) {++released_calls;});
+  auto releaser = param_handler->add_parameter_callback(
+    "my_int", [&released](const rclcpp::Parameter &) {released.reset();});
+
+  int released_event_calls = 0;
+  auto released_event = param_handler->add_parameter_event_callback(
+    [&released_event_calls](const rcl_interfaces::msg::ParameterEvent &) {
+      ++released_event_calls;
+    });
+  auto releaser_event = param_handler->add_parameter_event_callback(
+    [&released_event](const rcl_interfaces::msg::ParameterEvent &) {released_event.reset();});
+
+  param_handler->test_event(same_node_int);
+  EXPECT_EQ(released_calls, 0);
+  EXPECT_EQ(released_event_calls, 0);
+
+  param_handler->remove_parameter_callback(releaser);
+  param_handler->remove_parameter_event_callback(releaser_event);
+}
+
+TEST_F(TestNode, CallbackReleasingItsOwnHandle)
+{
+  // The callback must stay alive while it runs, even if it drops its own handle.
+  auto name = std::make_shared<std::string>("my_int");
+  std::string seen;
+  rclcpp::ParameterCallbackHandle::SharedPtr handle;
+  handle = param_handler->add_parameter_callback(
+    "my_int", [&handle, &seen, name](const rclcpp::Parameter &) {
+      handle.reset();
+      seen = *name;
+    });
+
+  rclcpp::ParameterEventCallbackHandle::SharedPtr event_handle;
+  std::string event_seen;
+  event_handle = param_handler->add_parameter_event_callback(
+    [&event_handle, &event_seen, name](const rcl_interfaces::msg::ParameterEvent &) {
+      event_handle.reset();
+      event_seen = *name;
+    });
+
+  param_handler->test_event(same_node_int);
+  EXPECT_EQ(seen, "my_int");
+  EXPECT_EQ(event_seen, "my_int");
+  EXPECT_EQ(handle, nullptr);
+  EXPECT_EQ(event_handle, nullptr);
+}
+
 TEST_F(TestNode, LastInFirstCallForParameterCallbacks)
 {
   rclcpp::Time time_1;
