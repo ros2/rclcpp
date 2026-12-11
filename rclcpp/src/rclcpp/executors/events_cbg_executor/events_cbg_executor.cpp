@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <algorithm>
 #include <chrono>
 #include <exception>
 #include <functional>
@@ -37,6 +38,11 @@ namespace cbg_executor
 struct GlobalWeakExecutableCache
 {
   std::vector<cbg_executor::GuardConditionWithFunction> guard_conditions;
+
+  // Only used in nodes_executable_cache: the callback groups of the added nodes that the
+  // executor is associated with. Protected by EventsCBGExecutor::added_nodes_mutex_.
+  // Not cleared by clear(). Kept here so that the layout of EventsCBGExecutor doesn't change.
+  std::vector<rclcpp::CallbackGroup::WeakPtr> associated_node_callback_groups;
 
   GlobalWeakExecutableCache() = default;
   GlobalWeakExecutableCache(const GlobalWeakExecutableCache &) = default;
@@ -328,12 +334,43 @@ void EventsCBGExecutor::sync_callback_groups()
 
     nodes_executable_cache->clear();
 
+    // Associate a callback group of an added node with this executor, like the other
+    // executors do, unless it is already associated with another executor (or was added
+    // to this one with add_callback_group()).
+    auto associate_node_callback_group =
+      [this](
+      const node_interfaces::NodeBaseInterface::SharedPtr & node_ptr,
+      const rclcpp::CallbackGroup::SharedPtr & cbg) {
+        std::lock_guard lock{added_nodes_mutex_};
+        // The node may have been removed after added_nodes was copied.
+        bool node_added = std::any_of(
+          added_nodes.begin(), added_nodes.end(),
+          [&node_ptr](const auto & weak_ptr) {return weak_ptr.lock() == node_ptr;});
+        if (!node_added) {
+          return false;
+        }
+        auto & associated_groups = nodes_executable_cache->associated_node_callback_groups;
+        for (const auto & weak_ptr : associated_groups) {
+          if (weak_ptr.lock() == cbg) {
+            return true;
+          }
+        }
+        if (cbg->get_associated_with_executor_atomic().exchange(true)) {
+          return false;
+        }
+        associated_groups.push_back(cbg);
+        return true;
+      };
+
     for (const node_interfaces::NodeBaseInterface::WeakPtr & node_weak_ptr : added_nodes_cpy) {
       auto node_ptr = node_weak_ptr.lock();
       if (node_ptr) {
         node_ptr->for_each_callback_group(
-          [&insert_data](rclcpp::CallbackGroup::SharedPtr cbg) {
-            if (cbg->automatically_add_to_executor_with_node() ) {
+          [&insert_data, &associate_node_callback_group, &node_ptr](
+            rclcpp::CallbackGroup::SharedPtr cbg) {
+            if (cbg->automatically_add_to_executor_with_node() &&
+            associate_node_callback_group(node_ptr, cbg))
+            {
               insert_data(std::move(cbg), CallbackGroupData::Origin::Node);
             }
           });
@@ -828,12 +865,34 @@ EventsCBGExecutor::remove_node(
         }), added_nodes.end());
   }
 
+  std::vector<rclcpp::CallbackGroup::SharedPtr> node_cbgs;
   node_ptr->for_each_callback_group(
-    [this](const rclcpp::CallbackGroup::SharedPtr & cbg)
+    [this, &node_cbgs](const rclcpp::CallbackGroup::SharedPtr & cbg)
     {
       unregister_event_callbacks(cbg);
+      node_cbgs.push_back(cbg);
     }
   );
+
+  {
+    // Disassociate the node's callback groups that were associated with this executor.
+    std::lock_guard lock{added_nodes_mutex_};
+    auto & associated_groups = nodes_executable_cache->associated_node_callback_groups;
+    associated_groups.erase(
+      std::remove_if(
+        associated_groups.begin(), associated_groups.end(),
+        [&node_cbgs](const auto & weak_ptr) {
+          const auto shr_ptr = weak_ptr.lock();
+          if (!shr_ptr) {
+            return true;
+          }
+          if (std::find(node_cbgs.begin(), node_cbgs.end(), shr_ptr) != node_cbgs.end()) {
+            shr_ptr->get_associated_with_executor_atomic().store(false);
+            return true;
+          }
+          return false;
+        }), associated_groups.end());
+  }
 
   node_ptr->get_shared_notify_guard_condition()->set_on_trigger_callback(
       std::function<void(size_t)>());

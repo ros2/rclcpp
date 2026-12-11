@@ -247,6 +247,58 @@ TYPED_TEST(TestAddCallbackGroupsToExecutor, add_unallowable_callback_groups)
 }
 
 /*
+ * Test that the callback groups of an added node are associated with the executor,
+ * and disassociated when the node is removed.
+ */
+TYPED_TEST(TestAddCallbackGroupsToExecutor, add_node_associates_callback_groups)
+{
+  using ExecutorType = TypeParam;
+
+  auto node = std::make_shared<rclcpp::Node>("my_node", "/ns");
+  rclcpp::CallbackGroup::SharedPtr cb_grp = node->create_callback_group(
+    rclcpp::CallbackGroupType::MutuallyExclusive);
+
+  ExecutorType executor;
+  executor.add_node(node->get_node_base_interface());
+  ASSERT_EQ(executor.get_all_callback_groups().size(), 2u);
+  EXPECT_TRUE(cb_grp->get_associated_with_executor_atomic().load());
+
+  ExecutorType other_executor;
+  EXPECT_THROW(
+    other_executor.add_callback_group(cb_grp, node->get_node_base_interface()),
+    std::runtime_error);
+
+  executor.remove_node(node->get_node_base_interface());
+  EXPECT_FALSE(cb_grp->get_associated_with_executor_atomic().load());
+  EXPECT_NO_THROW(other_executor.add_callback_group(cb_grp, node->get_node_base_interface()));
+}
+
+/*
+ * Test that a callback group of a node, already added to another executor,
+ * is not executed by the executor the node is added to.
+ */
+TYPED_TEST(TestAddCallbackGroupsToExecutor, add_node_skips_callback_groups_of_other_executors)
+{
+  using ExecutorType = TypeParam;
+
+  auto node = std::make_shared<rclcpp::Node>("my_node", "/ns");
+  rclcpp::CallbackGroup::SharedPtr cb_grp = node->create_callback_group(
+    rclcpp::CallbackGroupType::MutuallyExclusive);
+  std::atomic_size_t timer_count {0};
+  rclcpp::TimerBase::SharedPtr timer = node->create_wall_timer(
+    1ms, [&timer_count]() {timer_count++;}, cb_grp);
+
+  ExecutorType other_executor;
+  other_executor.add_callback_group(cb_grp, node->get_node_base_interface());
+
+  ExecutorType executor;
+  executor.add_node(node->get_node_base_interface());
+  ASSERT_EQ(executor.get_all_callback_groups().size(), 1u);
+  executor.spin_all(100ms);
+  EXPECT_EQ(timer_count.load(), 0u);
+}
+
+/*
  * Test callback groups from one node to many executors.
  */
 TYPED_TEST(TestAddCallbackGroupsToExecutor, one_node_many_callback_groups_many_executors)
