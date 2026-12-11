@@ -17,7 +17,6 @@
 #include <algorithm>
 #include <cstddef>
 #include <map>
-#include <mutex>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -43,19 +42,6 @@ NodeGraph::NodeGraph(rclcpp::node_interfaces::NodeBaseInterface * node_base)
   should_add_to_graph_listener_(true),
   graph_users_count_(0)
 {}
-
-namespace
-{
-// Serializes adding nodes to their graph listener in get_graph_event().
-// graph_mutex_ can't be used: the graph listener locks it while it holds its own nodes mutex,
-// which add_node() waits for. A new member mutex would change the layout of NodeGraph.
-std::mutex &
-graph_listener_add_mutex()
-{
-  static std::mutex mutex;
-  return mutex;
-}
-}  // namespace
 
 NodeGraph::~NodeGraph()
 {
@@ -620,16 +606,18 @@ NodeGraph::get_graph_event()
     graph_users_count_++;
   }
   // On first call, add the node to the graph listener. The flag is cleared only once the node
-  // was added: if adding it fails (e.g. the graph listener is already shut down), the node is
-  // not removed from the graph listener on destruction, and the next call tries again.
+  // is in the graph listener: if adding it fails (e.g. the graph listener is already shut down),
+  // the node is not removed from the graph listener on destruction, and the next call tries again.
   if (should_add_to_graph_listener_.load()) {
-    std::lock_guard<std::mutex> add_lock(graph_listener_add_mutex());
-    if (should_add_to_graph_listener_.load()) {
-      auto graph_listener = node_base_->get_context()->get_graph_listener();
+    auto graph_listener = node_base_->get_context()->get_graph_listener();
+    try {
       graph_listener->add_node(this);
-      should_add_to_graph_listener_.store(false);
-      graph_listener->start_if_not_started();
+    } catch (const rclcpp::graph_listener::NodeAlreadyAddedError &) {
+      // Another thread added it first. add_node() only throws this once the node is in the
+      // graph listener, so this call can't return an event that is never set.
     }
+    should_add_to_graph_listener_.store(false);
+    graph_listener->start_if_not_started();
   }
   return event;
 }
