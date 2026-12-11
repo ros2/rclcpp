@@ -14,7 +14,10 @@
 
 #include <gmock/gmock.h>
 
+#include <chrono>
 #include <cstdint>
+#include <functional>
+#include <future>
 #include <memory>
 #include <string>
 #include <utility>
@@ -229,6 +232,30 @@ private:
   rmw_gid_t gid_;
 };
 
+struct PublisherBaseForMatchingTest
+{
+  using SharedPtr = PublisherBase::SharedPtr;
+
+  struct WeakPtr : public PublisherBase::WeakPtr
+  {
+    using Base = PublisherBase::WeakPtr;
+    using Base::Base;
+    using Base::operator=;
+
+    inline static thread_local std::function<void()> after_lock;
+
+    SharedPtr lock() const
+    {
+      auto publisher = Base::lock();
+      if (publisher && after_lock) {
+        auto callback = std::exchange(after_lock, nullptr);
+        callback();
+      }
+      return publisher;
+    }
+  };
+};
+
 template<typename T, typename Alloc = std::allocator<void>>
 class Publisher : public PublisherBase
 {
@@ -412,7 +439,7 @@ public:
 #define RCLCPP__EXPERIMENTAL__SUBSCRIPTION_INTRA_PROCESS_BASE_HPP_
 // Force ipm to use our mock publisher class.
 #define Publisher mock::Publisher
-#define PublisherBase mock::PublisherBase
+#define PublisherBase mock::PublisherBaseForMatchingTest
 #define IntraProcessBufferBase mock::IntraProcessBufferBase
 #define IntraProcessBuffer mock::IntraProcessBuffer
 #define SubscriptionIntraProcessBase mock::SubscriptionIntraProcessBase
@@ -543,6 +570,40 @@ TEST(TestIntraProcessManager, add_pub_sub) {
   ASSERT_EQ(1u, p1_subs);
   ASSERT_EQ(0u, p2_subs);
   ASSERT_EQ(1u, p3_subs);
+}
+
+TEST(TestIntraProcessManager, releases_matched_publisher_outside_the_lock) {
+  using IntraProcessManagerT = rclcpp::experimental::IntraProcessManager;
+  using PublisherT = rclcpp::mock::Publisher<rcl_interfaces::msg::Log>;
+  using PublisherWeakPtr = rclcpp::mock::PublisherBaseForMatchingTest::WeakPtr;
+
+  IntraProcessManagerT ipm;
+  uint64_t publisher_id = 0;
+  std::future<void> removal;
+  bool removed_before_destruction_finished = false;
+
+  auto publisher = std::shared_ptr<PublisherT>(
+    new PublisherT("topic", rclcpp::QoS(10)),
+    [&](PublisherT * released_publisher) {
+      // Request the write lock from another thread to keep the regression bounded.
+      removal = std::async(std::launch::async, [&] {ipm.remove_publisher(publisher_id);});
+      const auto status = removal.wait_for(std::chrono::seconds(5));
+      removed_before_destruction_finished = status == std::future_status::ready;
+      delete released_publisher;
+    });
+  publisher_id = ipm.add_publisher(publisher);
+  const auto gid = publisher->get_gid();
+
+  // Drop the external owner immediately after matching acquires its reference.
+  PublisherWeakPtr::after_lock = [&] {publisher.reset();};
+  EXPECT_TRUE(ipm.matches_any_publishers(&gid));
+  PublisherWeakPtr::after_lock = nullptr;
+  EXPECT_EQ(nullptr, publisher);
+  publisher.reset();
+  removal.get();
+
+  EXPECT_TRUE(removed_before_destruction_finished);
+  EXPECT_FALSE(ipm.matches_any_publishers(&gid));
 }
 
 /*

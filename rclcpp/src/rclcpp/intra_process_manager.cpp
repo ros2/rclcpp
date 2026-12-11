@@ -127,16 +127,19 @@ IntraProcessManager::remove_publisher(uint64_t intra_process_publisher_id)
 bool
 IntraProcessManager::matches_any_publishers(const rmw_gid_t * id) const
 {
-  std::shared_lock<std::shared_timed_mutex> lock(mutex_);
+  // Keep the publisher alive until after releasing the shared lock. Its
+  // destructor may call remove_publisher(), which locks the mutex exclusively.
+  rclcpp::PublisherBase::SharedPtr publisher;
+  {
+    std::shared_lock<std::shared_timed_mutex> lock(mutex_);
+    // Single O(1) hash map lookup - struct contains both ID and weak_ptr
+    const auto it = gid_to_publisher_info_.find(*id);
+    if (it == gid_to_publisher_info_.end()) {
+      return false;
+    }
 
-  // Single O(1) hash map lookup - struct contains both ID and weak_ptr
-  auto it = gid_to_publisher_info_.find(*id);
-  if (it == gid_to_publisher_info_.end()) {
-    return false;
+    publisher = it->second.publisher.lock();
   }
-
-  // Verify the publisher still exists by checking the weak_ptr
-  auto publisher = it->second.publisher.lock();
   return publisher != nullptr;
 }
 
