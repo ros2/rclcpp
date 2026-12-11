@@ -28,6 +28,7 @@
 #include "rclcpp/publisher_options.hpp"
 #include "rclcpp/qos.hpp"
 #include "rclcpp/visibility_control.hpp"
+#include "rclcpp/node_interfaces/node_time_source_interface.hpp"
 
 namespace rclcpp
 {
@@ -297,6 +298,7 @@ public:
   /// Set the clock QoS.
   /**
    * The QoS settings to be used for the publisher on /clock topic, if enabled.
+   * Note: this parameter gets ignored if a `time_source` is set.
    */
   RCLCPP_PUBLIC
   NodeOptions &
@@ -311,6 +313,7 @@ public:
   /// Set the use_clock_thread flag, return this for parameter idiom.
   /**
    * If true, a dedicated thread will be used to subscribe to "/clock" topic.
+   * Note: this parameter gets ignored if a `time_source` is set.
    */
   RCLCPP_PUBLIC
   NodeOptions &
@@ -416,6 +419,31 @@ public:
   NodeOptions &
   allocator(rcl_allocator_t allocator);
 
+  /// Return the time source to be used.
+  RCLCPP_PUBLIC
+  const rclcpp::node_interfaces::NodeTimeSourceInterface::SharedPtr
+  time_source() const;
+
+  /// Set the time source to be used, return this for parameter idiom.
+  /**
+   * By default (nullptr) a node creates its own time source, with its own "/clock"
+   * subscription when `use_sim_time` is true.
+   * When set, the node instead attaches its clock to the given time source, usually obtained
+   * from another node of the same context with `get_node_time_source_interface()`, so that
+   * many nodes in one process share a single "/clock" subscription.
+   *
+   * The node that owns the time source keeps the "/clock" subscription and the
+   * `use_sim_time` parameter that controls it: either that node is spun, or it uses a clock
+   * thread (`use_clock_thread`). It should outlive the nodes sharing its time source.
+   * A node sharing the time source has a `use_sim_time` parameter that follows the owner's;
+   * an override with a different value makes the node constructor throw, and setting it to a
+   * different value is rejected.
+   * `clock_qos` and `use_clock_thread` of a node sharing a time source are ignored.
+   */
+  RCLCPP_PUBLIC
+  NodeOptions &
+  time_source(rclcpp::node_interfaces::NodeTimeSourceInterface::SharedPtr time_source);
+
 private:
   // This is mutable to allow for a const accessor which lazily creates the node options instance.
   /// Underlying rcl_node_options structure.
@@ -464,6 +492,8 @@ private:
   bool automatically_declare_parameters_from_overrides_ {false};
 
   rcl_allocator_t allocator_ {rcl_get_default_allocator()};
+
+  rclcpp::node_interfaces::NodeTimeSourceInterface::SharedPtr time_source_ {nullptr};
 };
 
 }  // namespace rclcpp

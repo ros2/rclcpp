@@ -49,5 +49,17 @@ NodeTimeSource::NodeTimeSource(
   time_source_.attachClock(node_clock_->get_clock());
 }
 
+void
+NodeTimeSource::attach_clock(rclcpp::node_interfaces::NodeClockInterface::SharedPtr node_clock)
+{
+  time_source_.attachClock(node_clock->get_clock());
+}
+
+void
+NodeTimeSource::detach_clock(rclcpp::node_interfaces::NodeClockInterface::SharedPtr node_clock)
+{
+  time_source_.detachClock(node_clock->get_clock());
+}
+
 NodeTimeSource::~NodeTimeSource()
 {}
