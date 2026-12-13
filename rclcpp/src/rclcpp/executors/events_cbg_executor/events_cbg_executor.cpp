@@ -867,12 +867,31 @@ EventsCBGExecutor::remove_node(
 
   std::vector<rclcpp::CallbackGroup::SharedPtr> node_cbgs;
   node_ptr->for_each_callback_group(
-    [this, &node_cbgs](const rclcpp::CallbackGroup::SharedPtr & cbg)
+    [&node_cbgs](const rclcpp::CallbackGroup::SharedPtr & cbg)
     {
-      unregister_event_callbacks(cbg);
       node_cbgs.push_back(cbg);
     }
   );
+
+  // Only the groups that this executor took from the node: the node's other groups may be
+  // executed by another executor, or have been added to this one with add_callback_group(),
+  // and their event callbacks must stay registered.
+  std::vector<rclcpp::CallbackGroup::SharedPtr> associated_node_cbgs;
+  {
+    std::lock_guard lock{added_nodes_mutex_};
+    for (const auto & weak_ptr : nodes_executable_cache->associated_node_callback_groups) {
+      auto shr_ptr = weak_ptr.lock();
+      if (shr_ptr && std::find(node_cbgs.begin(), node_cbgs.end(), shr_ptr) != node_cbgs.end()) {
+        associated_node_cbgs.push_back(std::move(shr_ptr));
+      }
+    }
+  }
+
+  // Unregister before disassociating, so that another executor that takes a group afterwards
+  // doesn't get its event callbacks cleared here.
+  for (const auto & cbg : associated_node_cbgs) {
+    unregister_event_callbacks(cbg);
+  }
 
   {
     // Disassociate the node's callback groups that were associated with this executor.
@@ -881,12 +900,15 @@ EventsCBGExecutor::remove_node(
     associated_groups.erase(
       std::remove_if(
         associated_groups.begin(), associated_groups.end(),
-        [&node_cbgs](const auto & weak_ptr) {
+        [&associated_node_cbgs](const auto & weak_ptr) {
           const auto shr_ptr = weak_ptr.lock();
           if (!shr_ptr) {
             return true;
           }
-          if (std::find(node_cbgs.begin(), node_cbgs.end(), shr_ptr) != node_cbgs.end()) {
+          if (std::find(
+              associated_node_cbgs.begin(), associated_node_cbgs.end(),
+              shr_ptr) != associated_node_cbgs.end())
+          {
             shr_ptr->get_associated_with_executor_atomic().store(false);
             return true;
           }

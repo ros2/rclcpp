@@ -14,8 +14,10 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
 #include <exception>
+#include <functional>
 #include <future>
 #include <map>
 #include <memory>
@@ -287,15 +289,78 @@ TYPED_TEST(TestAddCallbackGroupsToExecutor, add_node_skips_callback_groups_of_ot
   std::atomic_size_t timer_count {0};
   rclcpp::TimerBase::SharedPtr timer = node->create_wall_timer(
     1ms, [&timer_count]() {timer_count++;}, cb_grp);
+  // A timer in the node's default callback group, which the executor does run
+  std::atomic_size_t default_timer_count {0};
+  rclcpp::TimerBase::SharedPtr default_timer = node->create_wall_timer(
+    1ms, [&default_timer_count]() {default_timer_count++;});
 
   ExecutorType other_executor;
   other_executor.add_callback_group(cb_grp, node->get_node_base_interface());
 
   ExecutorType executor;
   executor.add_node(node->get_node_base_interface());
-  ASSERT_EQ(executor.get_all_callback_groups().size(), 1u);
-  executor.spin_all(100ms);
+  EXPECT_EQ(executor.get_all_callback_groups().size(), 1u);
+
+  // Spins the executor until the condition holds, for at most 10 s
+  auto spin_until = [](auto & exec, const std::function<bool()> & condition) {
+      const auto end = std::chrono::steady_clock::now() + 10s;
+      while (!condition() && std::chrono::steady_clock::now() < end) {
+        exec.spin_some(10ms);
+        std::this_thread::sleep_for(1ms);
+      }
+      return condition();
+    };
+
+  // Several periods of both timers: the executor runs the default group's timer only
+  EXPECT_TRUE(spin_until(executor, [&]() {return default_timer_count.load() >= 10u;}));
   EXPECT_EQ(timer_count.load(), 0u);
+
+  // The other executor still runs the timer of the group added to it
+  EXPECT_TRUE(spin_until(other_executor, [&]() {return timer_count.load() > 0u;}));
+}
+
+/*
+ * Test that adding a node to an executor and removing it doesn't stop the executor that
+ * a callback group of that node was added to.
+ */
+TYPED_TEST(TestAddCallbackGroupsToExecutor, remove_node_keeps_callback_groups_of_other_executors)
+{
+  using ExecutorType = TypeParam;
+
+  auto node = std::make_shared<rclcpp::Node>("my_node", "/ns");
+  rclcpp::CallbackGroup::SharedPtr cb_grp = node->create_callback_group(
+    rclcpp::CallbackGroupType::MutuallyExclusive);
+  std::promise<void> received_message_promise;
+  auto received_message_future = received_message_promise.get_future();
+  std::atomic_bool received {false};
+  rclcpp::SubscriptionOptions options;
+  options.callback_group = cb_grp;
+  const rclcpp::QoS qos = rclcpp::QoS(1).reliable().transient_local();
+  auto subscription = node->create_subscription<test_msgs::msg::Empty>(
+    "topic_name", qos,
+    [&received, &received_message_promise](test_msgs::msg::Empty::ConstSharedPtr) {
+      if (!received.exchange(true)) {
+        received_message_promise.set_value();
+      }
+    }, options);
+  auto publisher = node->create_publisher<test_msgs::msg::Empty>("topic_name", qos);
+
+  ExecutorType other_executor;
+  other_executor.add_callback_group(cb_grp, node->get_node_base_interface());
+  // Let the other executor set up the group before the node is added to the executor
+  other_executor.spin_some(10ms);
+
+  {
+    ExecutorType executor;
+    executor.add_node(node->get_node_base_interface());
+    executor.spin_some(10ms);
+    executor.remove_node(node->get_node_base_interface());
+  }
+
+  publisher->publish(test_msgs::msg::Empty());
+  EXPECT_EQ(
+    rclcpp::FutureReturnCode::SUCCESS,
+    other_executor.spin_until_future_complete(received_message_future, 10s));
 }
 
 /*
