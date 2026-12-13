@@ -148,6 +148,9 @@ ament_add_ros_isolated_gtest(test_node test_node.cpp TIMEOUT 240)
 ament_add_test_label(test_node mimick)
 if(TARGET test_node)
   target_link_libraries(test_node ${PROJECT_NAME} mimick rcpputils::rcpputils rmw::rmw test_msgs::test_msgs)
+  if(MSVC AND NOT CMAKE_BUILD_TYPE STREQUAL "Release")
+    target_compile_options(test_node PRIVATE "/bigobj")
+  endif()
 endif()
 
 ament_add_ros_isolated_gtest(test_node_interfaces__get_node_interfaces
