@@ -38,7 +38,7 @@ struct AnyExecutable
   RCLCPP_PUBLIC
   virtual ~AnyExecutable();
 
-  // From CallbackGroup::try_start_execution().  Declared first so that it is released last.
+  // Declared first so that it is released last
   std::shared_ptr<void> execution_token;
   // Only one of the following pointers will be set.
   rclcpp::SubscriptionBase::SharedPtr subscription;

@@ -161,20 +161,12 @@ public:
   std::atomic_bool &
   can_be_taken_from();
 
-  /// Mark the start of executing something from this group.
-  /**
-   * An executor holds the returned token from the moment it takes an executable entity of this
-   * group until it has finished executing it, so that the owner of the callbacks can tell when
-   * it is safe to destroy what they use.
-   *
-   * \return a token to hold for the duration of the execution, or nullptr if the group has been
-   *   retired, in which case the entity must not be executed
-   */
+  /// Return a token to hold while executing from this group, or nullptr if it is retired.
   RCLCPP_PUBLIC
   std::shared_ptr<void>
   try_start_execution();
 
-  /// Stop new executions from this group. Executions that already started are not affected.
+  /// Stop new executions from this group.
   RCLCPP_PUBLIC
   void
   retire();
@@ -184,7 +176,7 @@ public:
   bool
   is_retired() const;
 
-  /// Return true if an executor is executing, or about to execute, something from this group.
+  /// Return true if a token from try_start_execution() is still held.
   RCLCPP_PUBLIC
   bool
   is_executing() const;
@@ -293,8 +285,7 @@ protected:
   std::vector<rclcpp::ClientBase::WeakPtr> client_ptrs_;
   std::vector<rclcpp::Waitable::WeakPtr> waitable_ptrs_;
   std::atomic_bool can_be_taken_from_;
-  // Number of executions in progress, with the top bit set once the group is retired.
-  // Shared with the tokens, which may outlive the group.
+  // Execution count and retired bit, shared with the tokens which may outlive the group
   const std::shared_ptr<std::atomic<uint64_t>> execution_state_ =
     std::make_shared<std::atomic<uint64_t>>(0u);
   const bool automatically_add_to_executor_with_node_;

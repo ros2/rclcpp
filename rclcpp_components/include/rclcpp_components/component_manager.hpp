@@ -227,17 +227,17 @@ protected:
   std::map<uint64_t, rclcpp_components::NodeInstanceWrapper> node_wrappers_;
 
 private:
-  /// An unloaded component which cannot be destroyed until its callbacks have returned.
+  /// An unloaded component with callbacks still running.
   struct PendingDestruction
   {
     rclcpp_components::NodeInstanceWrapper wrapper;
     std::vector<rclcpp::CallbackGroup::SharedPtr> callback_groups;
   };
 
-  /// Destroy the unloaded components which are no longer executing anything.
+  /// Destroy the pending components which have become idle.
   void destroy_idle_components();
 
-  // After loaders_, so that components are destroyed before their libraries are unloaded.
+  // After loaders_, to be destroyed before the libraries are unloaded
   std::vector<PendingDestruction> pending_destruction_;
   rclcpp::TimerBase::SharedPtr pending_destruction_timer_;
 

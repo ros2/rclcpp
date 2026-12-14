@@ -360,8 +360,7 @@ ComponentManager::on_unload_node(
     response->error_message = ss.str();
     RCLCPP_WARN(get_logger(), "%s", ss.str().c_str());
   } else {
-    // Stop new callbacks from starting, in the groups which the executor was given with the node.
-    // Groups the component hands to its own executor are left to its destructor.
+    // Stop new callbacks from starting in the groups given to the executor
     std::vector<rclcpp::CallbackGroup::SharedPtr> callback_groups;
     wrapper->second.get_node_base_interface()->for_each_callback_group(
       [&callback_groups](const rclcpp::CallbackGroup::SharedPtr & group) {
@@ -372,8 +371,7 @@ ComponentManager::on_unload_node(
       });
     remove_node_from_executor(request->unique_id);
 
-    // With an executor using several threads, callbacks of the component may still be running.
-    // Waiting for them here could deadlock, so destroy the component once they have returned.
+    // Waiting here for running callbacks could deadlock, so destroy later
     pending_destruction_.push_back({std::move(wrapper->second), std::move(callback_groups)});
     node_wrappers_.erase(wrapper);
     destroy_idle_components();
@@ -399,7 +397,7 @@ ComponentManager::destroy_idle_components()
       pending_destruction_timer_.reset();
     }
   } else if (!pending_destruction_timer_) {
-    // In the default callback group, like the services which also use pending_destruction_
+    // Default callback group, so it cannot race the services
     pending_destruction_timer_ = create_wall_timer(
       std::chrono::milliseconds(10), [this]() {destroy_idle_components();});
   }

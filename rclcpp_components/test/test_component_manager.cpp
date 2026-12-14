@@ -195,7 +195,7 @@ void unload_during_callback()
   manager->add(1u, std::make_shared<SlowNode>(state));
   EXPECT_TRUE(wait_for([&]() {return state->started.load();}));
 
-  // The unload returns without waiting for the callback, and without destroying the component
+  // Unload neither waits for the callback nor destroys the component
   EXPECT_TRUE(manager->unload(1u));
   EXPECT_FALSE(state->destroyed);
 

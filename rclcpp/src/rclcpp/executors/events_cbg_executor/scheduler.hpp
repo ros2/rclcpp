@@ -331,7 +331,6 @@ private:
     std::function<void()> execute_function;
     // The callback group associated with the entity. Can be nullptr.
     CallbackGroupHandle *callback_handle = nullptr;
-    // From CallbackGroup::try_start_execution()
     std::shared_ptr<void> execution_token = nullptr;
   };
 
@@ -441,10 +440,7 @@ private:
     return mark_execution_start(get_next_ready_entity_intern(max_id));
   }
 
-  /**
-   * Marks the callback group of a picked entity as executing. If the group has been retired the
-   * entity is still returned, so that the usual bookkeeping happens, but does nothing.
-   */
+  // A retired group's entity is still returned, for the bookkeeping, but does nothing
   static ExecutableEntityWithInfo mark_execution_start(ExecutableEntityWithInfo result)
   {
     if (result.entity && result.entity->callback_handle) {
