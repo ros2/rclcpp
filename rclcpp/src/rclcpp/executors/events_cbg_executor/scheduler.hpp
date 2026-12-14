@@ -237,6 +237,13 @@ public:
 
     CallbackGroupType get_type() {return type;}
 
+    void set_callback_group(const rclcpp::CallbackGroup::SharedPtr & group)
+    {
+      callback_group = group;
+    }
+
+    rclcpp::CallbackGroup::SharedPtr get_callback_group() const {return callback_group.lock();}
+
     std::mutex & get_ready_mutex()
     {
       return ready_mutex;
@@ -314,6 +321,8 @@ private:
 
     // type of the underlying callback group
     CallbackGroupType type;
+
+    rclcpp::CallbackGroup::WeakPtr callback_group;
   };
 
   struct ExecutableEntity
@@ -322,6 +331,8 @@ private:
     std::function<void()> execute_function;
     // The callback group associated with the entity. Can be nullptr.
     CallbackGroupHandle *callback_handle = nullptr;
+    // From CallbackGroup::try_start_execution()
+    std::shared_ptr<void> execution_token = nullptr;
   };
 
   /**
@@ -341,6 +352,7 @@ private:
   CallbackGroupHandle * add_callback_group(const rclcpp::CallbackGroup::SharedPtr & callback_group)
   {
     auto uPtr = get_handle_for_callback_group(callback_group);
+    uPtr->set_callback_group(callback_group);
     CallbackGroupHandle * ret = uPtr.get();
 
     std::lock_guard lk(ready_callback_groups_mutex);
@@ -410,7 +422,7 @@ private:
         .moreEntitiesReady = false};
     }
 
-    return get_next_ready_entity_intern();
+    return mark_execution_start(get_next_ready_entity_intern());
   }
 
   ExecutableEntityWithInfo get_next_ready_entity(
@@ -426,7 +438,24 @@ private:
         .moreEntitiesReady = false};
     }
 
-    return get_next_ready_entity_intern(max_id);
+    return mark_execution_start(get_next_ready_entity_intern(max_id));
+  }
+
+  /**
+   * Marks the callback group of a picked entity as executing. If the group has been retired the
+   * entity is still returned, so that the usual bookkeeping happens, but does nothing.
+   */
+  static ExecutableEntityWithInfo mark_execution_start(ExecutableEntityWithInfo result)
+  {
+    if (result.entity && result.entity->callback_handle) {
+      if (auto group = result.entity->callback_handle->get_callback_group()) {
+        result.entity->execution_token = group->try_start_execution();
+        if (!result.entity->execution_token) {
+          result.entity->execute_function = []() {};
+        }
+      }
+    }
+    return result;
   }
 
   /**

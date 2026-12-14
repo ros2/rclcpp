@@ -515,6 +515,13 @@ Executor::execute_any_executable(AnyExecutable & any_exec)
     (void("cannot execute an AnyExecutable without a valid callback group"),
     any_exec.callback_group));
 
+  // The group was retired before this could be marked as executing, so what the callback
+  // uses may already be gone.
+  if (!any_exec.execution_token && any_exec.callback_group->is_retired()) {
+    any_exec.callback_group->can_be_taken_from().store(true);
+    return;
+  }
+
   if (any_exec.timer) {
     execute_timer(any_exec.timer, any_exec.data);
   }
@@ -923,6 +930,7 @@ Executor::get_next_ready_executable(AnyExecutable & any_executable)
   }
 
   if (any_executable.callback_group) {
+    any_executable.execution_token = any_executable.callback_group->try_start_execution();
     if (any_executable.callback_group->type() == CallbackGroupType::MutuallyExclusive) {
       assert(any_executable.callback_group->can_be_taken_from().load());
       any_executable.callback_group->can_be_taken_from().store(false);

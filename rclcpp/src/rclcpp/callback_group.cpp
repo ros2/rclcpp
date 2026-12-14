@@ -49,6 +49,44 @@ CallbackGroup::can_be_taken_from()
   return can_be_taken_from_;
 }
 
+namespace
+{
+constexpr uint64_t retired_bit = uint64_t{1} << 63;
+}  // namespace
+
+std::shared_ptr<void>
+CallbackGroup::try_start_execution()
+{
+  uint64_t state = execution_state_->load();
+  do {
+    if (state & retired_bit) {
+      return nullptr;
+    }
+  } while (!execution_state_->compare_exchange_weak(state, state + 1));
+
+  return std::shared_ptr<void>(
+    execution_state_.get(),
+    [state_ref = execution_state_](void *) {state_ref->fetch_sub(1);});
+}
+
+void
+CallbackGroup::retire()
+{
+  execution_state_->fetch_or(retired_bit);
+}
+
+bool
+CallbackGroup::is_retired() const
+{
+  return (execution_state_->load() & retired_bit) != 0u;
+}
+
+bool
+CallbackGroup::is_executing() const
+{
+  return (execution_state_->load() & ~retired_bit) != 0u;
+}
+
 const CallbackGroupType &
 CallbackGroup::type() const
 {

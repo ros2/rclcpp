@@ -54,11 +54,13 @@
 #include "composition_interfaces/srv/unload_node.hpp"
 #include "composition_interfaces/srv/list_nodes.hpp"
 
+#include "rclcpp/callback_group.hpp"
 #include "rclcpp/executor.hpp"
 #include "rclcpp/executors/multi_threaded_executor.hpp"
 #include "rclcpp/node.hpp"
 #include "rclcpp/node_options.hpp"
 #include "rclcpp/service.hpp"
+#include "rclcpp/timer.hpp"
 
 #include "rclcpp_components/node_factory.hpp"
 #include "rclcpp_components/node_instance_wrapper.hpp"
@@ -224,6 +226,22 @@ protected:
   std::map<std::string, std::unique_ptr<class_loader::ClassLoader>> loaders_;
   std::map<uint64_t, rclcpp_components::NodeInstanceWrapper> node_wrappers_;
 
+private:
+  /// An unloaded component which cannot be destroyed until its callbacks have returned.
+  struct PendingDestruction
+  {
+    rclcpp_components::NodeInstanceWrapper wrapper;
+    std::vector<rclcpp::CallbackGroup::SharedPtr> callback_groups;
+  };
+
+  /// Destroy the unloaded components which are no longer executing anything.
+  void destroy_idle_components();
+
+  // After loaders_, so that components are destroyed before their libraries are unloaded.
+  std::vector<PendingDestruction> pending_destruction_;
+  rclcpp::TimerBase::SharedPtr pending_destruction_timer_;
+
+protected:
   rclcpp::Service<LoadNode>::SharedPtr loadNode_srv_;
   rclcpp::Service<UnloadNode>::SharedPtr unloadNode_srv_;
   rclcpp::Service<ListNodes>::SharedPtr listNodes_srv_;
