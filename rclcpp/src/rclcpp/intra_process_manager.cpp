@@ -28,7 +28,7 @@ namespace
 
 /// Type hash of a type support, with version ROSIDL_TYPE_HASH_VERSION_UNSET if there is none.
 rosidl_type_hash_t
-get_type_hash(const rosidl_message_type_support_t & type_support)
+get_type_hash(const struct rosidl_message_type_support_t & type_support)
 {
   if (type_support.get_type_hash_func) {
     const rosidl_type_hash_t * hash = type_support.get_type_hash_func(&type_support);
@@ -117,7 +117,7 @@ IntraProcessManager::add_publisher(
 uint64_t
 IntraProcessManager::add_generic_subscription(
   const rclcpp::experimental::SubscriptionIntraProcessBase::SharedPtr & subscription,
-  const rosidl_message_type_support_t & type_support)
+  const struct rosidl_message_type_support_t & type_support)
 {
   if (!std::dynamic_pointer_cast<GenericSubscriptionIntraProcessBuffer>(subscription)) {
     throw std::invalid_argument(

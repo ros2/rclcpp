@@ -185,7 +185,8 @@ public:
   uint64_t
   add_generic_subscription(
     const rclcpp::experimental::SubscriptionIntraProcessBase::SharedPtr & subscription,
-    const rosidl_message_type_support_t & type_support);
+    // Elaborated struct specifier works around a libabigail 2.9 crash on the self-typedef.
+    const struct rosidl_message_type_support_t & type_support);
 
   /// Unregister a subscription using the subscription's unique id.
   /**
