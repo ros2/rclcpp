@@ -81,9 +81,10 @@ std::shared_ptr<GenericSubscription> create_generic_subscription(
  * \param topic_type Topic type
  * \param qos %QoS settings
  * \param callback Callback for new messages of serialized form
- * \param options %Publisher options.
- * Not all publisher options are currently respected, the only relevant options for this
- * publisher are `event_callbacks`, `use_default_callbacks`, and `%callback_group`.
+ * \param options %Subscription options.
+ * Not all subscription options are currently respected, the only relevant options for this
+ * subscription are `event_callbacks`, `use_default_callbacks`, `ignore_local_publications`,
+ * `use_intra_process_comm`, `intra_process_buffer_type` and `%callback_group`.
  */
 template<
   typename CallbackT,
