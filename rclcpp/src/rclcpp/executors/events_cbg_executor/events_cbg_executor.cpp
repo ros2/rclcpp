@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "rcpputils/scope_exit.hpp"
+#include "rclcpp/detail/weak_ptr_refers_to.hpp"
 #include "rclcpp/exceptions/exceptions.hpp"
 #include "rclcpp/logging.hpp"
 #include "rclcpp/node.hpp"
@@ -741,12 +742,11 @@ EventsCBGExecutor::remove_callback_group(
       std::remove_if(
         added_callback_groups.begin(), added_callback_groups.end(),
         [&group_ptr, &found](const auto & weak_ptr) {
-          auto shr_ptr = weak_ptr.lock();
-          if (!shr_ptr) {
+          if (weak_ptr.expired()) {
             return true;
           }
 
-          if (group_ptr == shr_ptr) {
+          if (rclcpp::detail::weak_ptr_refers_to(weak_ptr, group_ptr)) {
             found = true;
             return true;
           }
@@ -823,8 +823,7 @@ EventsCBGExecutor::remove_node(
     added_nodes.erase(
       std::remove_if(
         added_nodes.begin(), added_nodes.end(), [&node_ptr](const auto & weak_ptr) {
-          const auto shr_ptr = weak_ptr.lock();
-          return shr_ptr && shr_ptr == node_ptr;
+          return rclcpp::detail::weak_ptr_refers_to(weak_ptr, node_ptr);
         }), added_nodes.end());
   }
 

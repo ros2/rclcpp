@@ -184,6 +184,28 @@ TEST_F(TestDynamicStorage, add_remove_dynamically) {
   EXPECT_EQ(rclcpp::WaitResultKind::Empty, wait_set.wait().kind());
 }
 
+// Different entities may share ownership, if the aliasing constructor of shared_ptr is used.
+TEST_F(TestDynamicStorage, add_remove_entities_with_shared_ownership) {
+  struct Owner
+  {
+    rclcpp::GuardCondition first;
+    rclcpp::GuardCondition second;
+  };
+  auto owner = std::make_shared<Owner>();
+  std::shared_ptr<rclcpp::GuardCondition> first(owner, &owner->first);
+  std::shared_ptr<rclcpp::GuardCondition> second(owner, &owner->second);
+
+  rclcpp::WaitSet wait_set;
+  wait_set.add_guard_condition(first);
+  EXPECT_NO_THROW(wait_set.add_guard_condition(second));
+
+  // Must remove the second one, not the first one that has the same owner
+  wait_set.remove_guard_condition(second);
+  first->trigger();
+  EXPECT_EQ(rclcpp::WaitResultKind::Ready, wait_set.wait(std::chrono::seconds(1)).kind());
+  EXPECT_NO_THROW(wait_set.remove_guard_condition(first));
+}
+
 TEST_F(TestDynamicStorage, add_remove_nullptr) {
   rclcpp::WaitSet wait_set;
 

@@ -24,6 +24,7 @@
 #include "rcl/node_type_cache.h"
 #include "rcl/logging.h"
 #include "rcl/logging_rosout.h"
+#include "rclcpp/detail/weak_ptr_refers_to.hpp"
 #include "rclcpp/exceptions.hpp"
 #include "rcutils/logging_macros.h"
 #include "rmw/validate_namespace.h"
@@ -255,8 +256,7 @@ NodeBase::callback_group_in_node(rclcpp::CallbackGroup::SharedPtr group)
 {
   std::lock_guard<std::mutex> lock(callback_groups_mutex_);
   for (auto & weak_group : this->callback_groups_) {
-    auto cur_group = weak_group.lock();
-    if (cur_group && (cur_group == group)) {
+    if (rclcpp::detail::weak_ptr_refers_to(weak_group, group)) {
       return true;
     }
   }
