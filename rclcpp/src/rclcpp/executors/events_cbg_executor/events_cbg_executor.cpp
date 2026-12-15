@@ -118,6 +118,16 @@ EventsCBGExecutor::EventsCBGExecutor(
 
 EventsCBGExecutor::~EventsCBGExecutor()
 {
+  // Context holds its callback mutex while invoking the shutdown guard. Remove
+  // the callback here to wait for any running shutdown() before reading
+  // in_shutdown or resetting the timer manager used by callback group cleanup.
+  if (!context_->remove_on_shutdown_callback(shutdown_callback_handle_)) {
+    RCUTILS_LOG_ERROR_NAMED(
+      "rclcpp",
+      "failed to remove registered on_shutdown callback");
+    rcl_reset_error();
+  }
+
   shutdown();
 
   // released only here, as callbacks still executing during shutdown()
@@ -153,14 +163,6 @@ void EventsCBGExecutor::shutdown()
   {
     std::scoped_lock l(callback_groups_mutex);
     callback_groups.clear();
-  }
-
-  // Remove shutdown callback handle registered to Context
-  if (!context_->remove_on_shutdown_callback(shutdown_callback_handle_) ) {
-    RCUTILS_LOG_ERROR_NAMED(
-      "rclcpp",
-      "failed to remove registered on_shutdown callback");
-    rcl_reset_error();
   }
 }
 
