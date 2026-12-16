@@ -114,19 +114,23 @@ public:
   {
     for (auto group = blocked_groups.begin(); group != blocked_groups.end(); ) {
       auto callback_group = group->callback_group.lock();
-      if (callback_group && !callback_group->can_be_taken_from()) {
+      if (!callback_group) {
+        group = blocked_groups.erase(group);
+        continue;
+      }
+      if (!callback_group->can_be_taken_from()) {
         ++group;
         continue;
       }
       bool found = false;
-      while (callback_group && !found && !group->entities.empty()) {
+      while (!found && !group->entities.empty()) {
         found = std::visit(
           [&any_executable, &callback_group](const auto & weak) {
             return set_executable(any_executable, weak.lock(), *callback_group);
           }, group->entities.front());
         group->entities.pop_front();
       }
-      if (!callback_group || group->entities.empty()) {
+      if (group->entities.empty()) {
         group = blocked_groups.erase(group);
       }
       if (found) {
