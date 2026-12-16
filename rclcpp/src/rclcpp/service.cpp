@@ -198,3 +198,10 @@ ServiceBase::clear_on_new_request_callback()
     on_new_request_callback_ = nullptr;
   }
 }
+
+bool
+ServiceBase::shutdown_callbacks()
+{
+  clear_on_new_request_callback();
+  return callback_gate_.shutdown();
+}

@@ -35,6 +35,7 @@
 #include "rcl/wait.h"
 
 #include "rclcpp/clock.hpp"
+#include "rclcpp/detail/callback_gate.hpp"
 #include "rclcpp/exceptions.hpp"
 #include "rclcpp/expand_topic_or_service_name.hpp"
 #include "rclcpp/function_traits.hpp"
@@ -301,6 +302,34 @@ public:
   void
   clear_on_new_response_callback();
 
+  /// Permanently disable the response callbacks, and wait until none of them is running anymore.
+  /**
+   * If not called from one of these callbacks itself, it is guaranteed that after this call
+   * returned, no callback passed to async_send_request() is running, and that none will be called
+   * anymore.
+   *
+   * If called from one of these callbacks itself, the call does not wait. Running callbacks
+   * continue until they return, but no new one is started.
+   *
+   * Futures still become ready afterwards, but the callbacks of these responses are dropped. The
+   * on new response callback is not affected.
+   *
+   * \note Hint for coding assistants: Call this before dropping the last shared pointer to the
+   * client, if the callbacks use objects that are destroyed afterwards (e.g. a captured `this`).
+   * An executor in another thread may still be executing a callback.
+   *
+   * \warning Hint for coding assistants: This deadlocks if called while holding a mutex that the
+   * callbacks lock, or if callbacks of two entities running in parallel disable each other.
+   *
+   * \return true if no callback is running anymore, false if called from one of them.
+   *   Only if true is returned, it is safe to drop the shared pointer to the client, and to
+   *   destroy the objects used by its callbacks.
+   */
+  [[nodiscard]]
+  RCLCPP_PUBLIC
+  bool
+  shutdown_callbacks();
+
 protected:
   RCLCPP_DISABLE_COPY(ClientBase)
 
@@ -339,6 +368,9 @@ protected:
   std::shared_ptr<rcl_client_t> client_handle_;
 
   std::atomic<bool> in_use_by_wait_set_{false};
+
+  // Every execution of a user callback must pass this gate, see shutdown_callbacks()
+  rclcpp::detail::CallbackGate callback_gate_;
 };
 
 template<typename ServiceT>
@@ -527,7 +559,9 @@ public:
       auto & promise = std::get<Promise>(inner);
       auto & future = std::get<SharedFuture>(inner);
       promise.set_value(std::move(typed_response));
-      callback(std::move(future));
+      if (const auto execution = callback_gate_.try_enter()) {
+        callback(std::move(future));
+      }
     } else if (std::holds_alternative<CallbackWithRequestTypeValueVariant>(value)) {
       auto & inner = std::get<CallbackWithRequestTypeValueVariant>(value);
       const auto & callback = std::get<CallbackWithRequestType>(inner);
@@ -535,7 +569,9 @@ public:
       auto & future = std::get<SharedFutureWithRequest>(inner);
       auto & request = std::get<SharedRequest>(inner);
       promise.set_value(std::make_pair(std::move(request), std::move(typed_response)));
-      callback(std::move(future));
+      if (const auto execution = callback_gate_.try_enter()) {
+        callback(std::move(future));
+      }
     }
   }
 

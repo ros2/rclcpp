@@ -15,11 +15,9 @@
 #ifndef RCLCPP__ANY_SUBSCRIPTION_CALLBACK_HPP_
 #define RCLCPP__ANY_SUBSCRIPTION_CALLBACK_HPP_
 
-#include <atomic>
 #include <cstdlib>
 #include <functional>
 #include <memory>
-#include <mutex>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
@@ -29,6 +27,7 @@
 #include "tracetools/utils.hpp"
 
 #include "rclcpp/allocator/allocator_common.hpp"
+#include "rclcpp/detail/callback_gate.hpp"
 #include "rclcpp/detail/subscription_callback_type_helper.hpp"
 #include "rclcpp/function_traits.hpp"
 #include "rclcpp/message_info.hpp"
@@ -366,7 +365,6 @@ public:
 
   AnySubscriptionCallback(const AnySubscriptionCallback & other)
   : callback_variant_(other.callback_variant_),
-    callback_disabled_(other.callback_disabled_.load()),
     subscribed_type_allocator_(other.subscribed_type_allocator_),
     subscribed_type_deleter_(other.subscribed_type_deleter_),
     ros_message_type_allocator_(other.ros_message_type_allocator_),
@@ -376,6 +374,9 @@ public:
   {
     allocator::set_allocator_for_deleter(&subscribed_type_deleter_, &subscribed_type_allocator_);
     allocator::set_allocator_for_deleter(&ros_message_type_deleter_, &ros_message_type_allocator_);
+    if (!other.callback_gate_.is_open()) {
+      callback_gate_.close();
+    }
   }
 
   /// Generic function for setting the callback.
@@ -403,17 +404,30 @@ public:
   }
 
   /// Disable the callback from being called during dispatch.
+  /**
+   * Blocks until all running callbacks are finished, unless it is called from the callback itself.
+   */
   void disable()
   {
-    std::unique_lock<std::recursive_mutex> callback_lock(callback_mutex_);
-    callback_disabled_.store(true);
+    callback_gate_.close();
   }
 
-  /// Enable the callback to be called during dispatch.
+  /// Permanently disable the callback from being called during dispatch.
+  /**
+   * Blocks until all running callbacks are finished, unless it is called from the callback itself.
+   *
+   * \return true if no callback is running anymore, false if called from the callback.
+   */
+  [[nodiscard]]
+  bool shutdown()
+  {
+    return callback_gate_.shutdown();
+  }
+
+  /// Enable the callback to be called during dispatch, has no effect after shutdown().
   void enable()
   {
-    std::unique_lock<std::recursive_mutex> callback_lock(callback_mutex_);
-    callback_disabled_.store(false);
+    callback_gate_.open();
   }
 
   std::unique_ptr<ROSMessageType, ROSMessageTypeDeleter>
@@ -486,8 +500,8 @@ public:
     std::shared_ptr<ROSMessageType> message,
     const rclcpp::MessageInfo & message_info)
   {
-    std::unique_lock<std::recursive_mutex> callback_lock(callback_mutex_);
-    if (callback_disabled_.load()) {
+    const auto execution = callback_gate_.try_enter();
+    if (!execution) {
       return;
     }
     TRACETOOLS_TRACEPOINT(callback_start, static_cast<const void *>(this), false);
@@ -590,8 +604,8 @@ public:
     std::shared_ptr<const rclcpp::SerializedMessage> serialized_message,
     const rclcpp::MessageInfo & message_info)
   {
-    std::unique_lock<std::recursive_mutex> callback_lock(callback_mutex_);
-    if (callback_disabled_.load()) {
+    const auto execution = callback_gate_.try_enter();
+    if (!execution) {
       return;
     }
     TRACETOOLS_TRACEPOINT(callback_start, static_cast<const void *>(this), false);
@@ -673,8 +687,8 @@ public:
     std::shared_ptr<const SubscribedType> message,
     const rclcpp::MessageInfo & message_info)
   {
-    std::unique_lock<std::recursive_mutex> callback_lock(callback_mutex_);
-    if (callback_disabled_.load()) {
+    const auto execution = callback_gate_.try_enter();
+    if (!execution) {
       return;
     }
     TRACETOOLS_TRACEPOINT(callback_start, static_cast<const void *>(this), true);
@@ -807,8 +821,8 @@ public:
     std::unique_ptr<SubscribedType, SubscribedTypeDeleter> message,
     const rclcpp::MessageInfo & message_info)
   {
-    std::unique_lock<std::recursive_mutex> callback_lock(callback_mutex_);
-    if (callback_disabled_.load()) {
+    const auto execution = callback_gate_.try_enter();
+    if (!execution) {
       return;
     }
     TRACETOOLS_TRACEPOINT(callback_start, static_cast<const void *>(this), true);
@@ -1007,8 +1021,9 @@ private:
   //   http://www.open-std.org/jtc1/sc22/wg21/docs/papers/2020/p2162r0.html
   // For now, compose the variant into this class as a private attribute.
   typename HelperT::variant_type callback_variant_;
-  std::recursive_mutex callback_mutex_;
-  std::atomic_bool callback_disabled_{false};
+  // Every execution of the callback must pass this gate. It does not serialize the callbacks, as
+  // they may be executed in parallel in a reentrant callback group.
+  detail::CallbackGate callback_gate_;
 
   SubscribedTypeAllocator subscribed_type_allocator_;
   SubscribedTypeDeleter subscribed_type_deleter_;

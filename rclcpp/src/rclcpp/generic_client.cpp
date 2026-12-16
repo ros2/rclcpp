@@ -115,7 +115,9 @@ GenericClient::handle_response(
     auto & promise = std::get<Promise>(inner);
     auto & future = std::get<SharedFuture>(inner);
     promise.set_value(response);
-    callback(std::move(future));
+    if (const auto execution = callback_gate_.try_enter()) {
+      callback(std::move(future));
+    }
   }
 }
 

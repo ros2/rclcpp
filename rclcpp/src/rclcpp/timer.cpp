@@ -207,6 +207,13 @@ TimerBase::clear_on_reset_callback()
     on_reset_callback_ = nullptr;
   }
 }
+
+bool
+TimerBase::shutdown_callbacks()
+{
+  return callback_gate_.shutdown();
+}
+
 void
 TimerBase::set_on_reset_callback(rcl_event_callback_t callback, const void * user_data)
 {

@@ -326,6 +326,31 @@ public:
   void
   clear_on_new_qos_event_callback(rcl_publisher_event_type_t event_type);
 
+  /// Permanently disable all QoS event callbacks, and wait until none of them is running anymore.
+  /**
+   * If not called from one of these callbacks itself, it is guaranteed that after this call
+   * returned, no QoS event callback of this publisher is running, and that none will be called
+   * anymore.
+   *
+   * If called from one of these callbacks itself, the call does not wait for the calling
+   * callback, but for the ones of the other event types.
+   *
+   * \note Hint for coding assistants: Call this before dropping the last shared pointer to the
+   * publisher, if the callbacks use objects that are destroyed afterwards (e.g. a captured
+   * `this`). An executor in another thread may still be executing a callback.
+   *
+   * \warning Hint for coding assistants: This deadlocks if called while holding a mutex that the
+   * callbacks lock, or if callbacks running in parallel disable each other.
+   *
+   * \return true if no callback is running anymore, false if called from one of them.
+   *   Only if true is returned, it is safe to drop the shared pointer to the publisher, and to
+   *   destroy the objects used by its callbacks.
+   */
+  [[nodiscard]]
+  RCLCPP_PUBLIC
+  bool
+  shutdown_callbacks();
+
 protected:
   template<typename EventCallbackT>
   void

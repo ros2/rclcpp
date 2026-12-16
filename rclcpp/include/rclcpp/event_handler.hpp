@@ -15,7 +15,6 @@
 #ifndef RCLCPP__EVENT_HANDLER_HPP_
 #define RCLCPP__EVENT_HANDLER_HPP_
 
-#include <atomic>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -30,6 +29,7 @@
 
 #include "rcutils/logging_macros.h"
 
+#include "rclcpp/detail/callback_gate.hpp"
 #include "rclcpp/detail/cpp_callback_trampoline.hpp"
 #include "rclcpp/exceptions.hpp"
 #include "rclcpp/function_traits.hpp"
@@ -109,13 +109,26 @@ public:
   RCLCPP_PUBLIC
   virtual ~EventHandlerBase();
 
+  [[deprecated("events can not be enabled after shutdown()")]]
   RCLCPP_PUBLIC
   virtual
   void enable() = 0;
 
+  [[deprecated("use shutdown() instead")]]
   RCLCPP_PUBLIC
   virtual
   void disable() = 0;
+
+  /// Permanently disable the event callback, and wait until it is not running anymore.
+  /**
+   * If called from the event callback itself, the call does not wait.
+   *
+   * \return true if the callback is not running anymore, false if called from the callback.
+   */
+  [[nodiscard]]
+  RCLCPP_PUBLIC
+  virtual
+  bool shutdown() = 0;
 
   /// Get the number of ready events
   RCLCPP_PUBLIC
@@ -254,8 +267,8 @@ public:
   void
   execute(const std::shared_ptr<void> & data) override
   {
-    std::unique_lock<std::mutex> event_callback_lock(event_callback_mutex_);
-    if (disabled_.load()) {
+    const auto execution = callback_gate_.try_enter();
+    if (!execution) {
       return;
     }
     if (!data) {
@@ -270,7 +283,11 @@ public:
   /**
    * This will also temporarily remove the on_new_event_callback from the underlying rmw layer,
    *  so that it is not called from the middleware while disabled.
+   *
+   * Blocks until the event callback is not running anymore, unless it is called from the event
+   * callback itself.
    */
+  [[deprecated("use shutdown() instead")]]
   void disable() override
   {
     {
@@ -280,15 +297,21 @@ public:
         set_on_new_event_callback(nullptr, nullptr);
       }
     }
-    std::lock_guard<std::mutex> event_callback_lock(event_callback_mutex_);
-    disabled_.store(true);
+    callback_gate_.close();
+  }
+
+  bool shutdown() override
+  {
+    clear_on_ready_callback();
+    return callback_gate_.shutdown();
   }
 
   /// Enable the event callback to be called when execute(..) invoked
   /**
    * This will also set back the on_new_event_callback to the underlying rmw layer, if it was
-   * previously removed with disable().
+   * previously removed with disable(). Has no effect after shutdown().
    */
+  [[deprecated("events can not be enabled after shutdown()")]]
   void enable() override
   {
     {
@@ -301,8 +324,7 @@ public:
           static_cast<const void *>(&on_new_event_callback_));
       }
     }
-    std::lock_guard<std::mutex> event_callback_lock(event_callback_mutex_);
-    disabled_.store(false);
+    callback_gate_.open();
   }
 
 private:
@@ -311,8 +333,8 @@ private:
 
   ParentHandleT parent_handle_;
   EventCallbackT event_callback_;
-  std::mutex event_callback_mutex_;
-  std::atomic_bool disabled_{false};
+  // Every execution of the event callback must pass this gate
+  rclcpp::detail::CallbackGate callback_gate_;
 };
 }  // namespace rclcpp
 

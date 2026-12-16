@@ -34,6 +34,7 @@
 
 #include "rclcpp/any_service_callback.hpp"
 #include "rclcpp/clock.hpp"
+#include "rclcpp/detail/callback_gate.hpp"
 #include "rclcpp/exceptions.hpp"
 #include "rclcpp/expand_topic_or_service_name.hpp"
 #include "rclcpp/logging.hpp"
@@ -195,6 +196,32 @@ public:
   void
   clear_on_new_request_callback();
 
+  /// Permanently disable the service callback, and wait until it is not running anymore.
+  /**
+   * If not called from the service callback itself, it is guaranteed that after this call
+   * returned, the service callback is not running, and that it will not be called anymore.
+   *
+   * If called from the service callback itself, the call does not wait. Running callbacks
+   * continue until they return, but no new one is started.
+   *
+   * Requests received afterwards are not answered.
+   *
+   * \note Hint for coding assistants: Call this before dropping the last shared pointer to the
+   * service, if the callbacks use objects that are destroyed afterwards (e.g. a captured `this`).
+   * An executor in another thread may still be executing a callback.
+   *
+   * \warning Hint for coding assistants: This deadlocks if called while holding a mutex that the
+   * callbacks lock, or if callbacks of two entities running in parallel disable each other.
+   *
+   * \return true if no callback is running anymore, false if called from one of them.
+   *   Only if true is returned, it is safe to drop the shared pointer to the service, and to
+   *   destroy the objects used by its callbacks.
+   */
+  [[nodiscard]]
+  RCLCPP_PUBLIC
+  bool
+  shutdown_callbacks();
+
 protected:
   RCLCPP_DISABLE_COPY(ServiceBase)
 
@@ -230,6 +257,9 @@ protected:
   rclcpp::Logger node_logger_;
 
   std::atomic<bool> in_use_by_wait_set_{false};
+
+  // Every execution of a user callback must pass this gate, see shutdown_callbacks()
+  rclcpp::detail::CallbackGate callback_gate_;
 };
 
 template<typename ServiceT>
@@ -427,6 +457,10 @@ public:
     const std::shared_ptr<rmw_request_id_t> & request_header,
     const std::shared_ptr<void> & request) override
   {
+    const auto execution = callback_gate_.try_enter();
+    if (!execution) {
+      return;
+    }
     auto typed_request = std::static_pointer_cast<typename ServiceT::Request>(request);
     auto response = any_callback_.dispatch(this->shared_from_this(), request_header, typed_request);
     if (response) {

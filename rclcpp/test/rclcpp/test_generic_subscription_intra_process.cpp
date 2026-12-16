@@ -31,6 +31,8 @@
 #include "rclcpp/serialized_message.hpp"
 #include "rclcpp/wait_set.hpp"
 
+#include "rcpputils/compile_warnings.hpp"
+
 using namespace std::chrono_literals;
 
 template<>
@@ -336,6 +338,8 @@ TEST_F(TestGenericSubscriptionIntraProcess, keep_all_falls_back_to_inter_process
   EXPECT_FALSE(received.from_intra_process[0]);
 }
 
+// The deprecated API must still work
+RCPPUTILS_DEPRECATION_WARNING_OFF_START
 TEST_F(TestGenericSubscriptionIntraProcess, disabled_callbacks)
 {
   auto pub = node_->create_publisher<test_msgs::msg::Strings>(topic_, 10);
@@ -350,6 +354,7 @@ TEST_F(TestGenericSubscriptionIntraProcess, disabled_callbacks)
   ASSERT_TRUE(spin_until([&]() {return !received.data.empty();}));
   EXPECT_EQ("delivered", received.data.back());
 }
+RCPPUTILS_DEPRECATION_WARNING_OFF_STOP
 
 TEST_F(TestGenericSubscriptionIntraProcess, subscription_and_publisher_lifetime)
 {

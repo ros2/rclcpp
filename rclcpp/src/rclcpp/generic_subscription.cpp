@@ -27,6 +27,8 @@
 #include "rclcpp/experimental/subscription_intra_process.hpp"
 #include "rclcpp/logging.hpp"
 
+#include "rcpputils/compile_warnings.hpp"
+
 #include "tracetools/tracetools.h"
 
 namespace rclcpp
@@ -91,6 +93,24 @@ GenericSubscription::create_serialized_message()
   return std::make_shared<rclcpp::SerializedMessage>(0);
 }
 
+bool
+GenericSubscription::shutdown_callbacks()
+{
+  bool finished = SubscriptionBase::shutdown_callbacks();
+  finished = any_callback_.shutdown() && finished;
+  if (subscription_intra_process_) {
+    finished = subscription_intra_process_->shutdown_callbacks() && finished;
+  }
+  for (const auto & [_, event_ptr] : event_handlers_) {
+    if (event_ptr) {
+      finished = event_ptr->shutdown() && finished;
+    }
+  }
+  return finished;
+}
+
+// The deprecated methods call their deprecated counterparts
+RCPPUTILS_DEPRECATION_WARNING_OFF_START
 void
 GenericSubscription::disable_callbacks()
 {
@@ -120,6 +140,7 @@ GenericSubscription::enable_callbacks()
     }
   }
 }
+RCPPUTILS_DEPRECATION_WARNING_OFF_STOP
 
 void
 GenericSubscription::handle_message(

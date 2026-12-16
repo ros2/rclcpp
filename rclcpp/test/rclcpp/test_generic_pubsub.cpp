@@ -42,6 +42,8 @@
 #include "rclcpp/subscription_options.hpp"
 #include "rclcpp/utilities.hpp"
 
+#include "rcpputils/compile_warnings.hpp"
+
 using namespace ::testing;  // NOLINT
 using namespace rclcpp;  // NOLINT
 using namespace std::chrono_literals;  // NOLINT
@@ -326,6 +328,8 @@ TEST_F(RclcppGenericNodeFixture, generic_subscription_different_callbacks)
   }
 }
 
+// The deprecated API must still work
+RCPPUTILS_DEPRECATION_WARNING_OFF_START
 TEST_F(RclcppGenericNodeFixture, disable_enable_subscription_callbacks)
 {
   const std::string topic_name = "test_disable_topic";
@@ -459,3 +463,4 @@ TEST_F(RclcppGenericNodeFixture, disable_enable_subscription_event_callbacks)
   EXPECT_EQ(deadline_callback_count, 2 * deadline_step);
   EXPECT_EQ(liveliness_callback_count, 2 * liveliness_step);
 }
+RCPPUTILS_DEPRECATION_WARNING_OFF_STOP

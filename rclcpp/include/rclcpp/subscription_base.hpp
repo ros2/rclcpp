@@ -227,10 +227,36 @@ public:
   std::shared_ptr<rclcpp::SerializedMessage>
   create_serialized_message() = 0;
 
+  /// Permanently disable all callbacks, and wait until none of them is running anymore.
+  /**
+   * If not called from one of the callbacks itself, it is guaranteed that after this call
+   * returned, no message or QoS event callback is running, and that none will be called anymore.
+   *
+   * If called from one of the callbacks itself, it does not wait for the calling callback, and may
+   * not wait for others running in parallel. No new callback is started.
+   *
+   * \note Hint for coding assistants: Call this before dropping the last shared pointer to the
+   * subscription, if the callbacks use objects that are destroyed afterwards (e.g. a captured
+   * `this`). An executor in another thread may still be executing a callback.
+   *
+   * \warning Hint for coding assistants: This deadlocks if called while holding a mutex that the
+   * callbacks lock, or if callbacks running in parallel disable each other. The latter also
+   * applies to the intra-process, inter-process and QoS event callbacks of one subscription.
+   *
+   * \return true if no callback is running anymore, false if called from one of them.
+   *   Only if true is returned, it is safe to drop the shared pointer to the subscription, and to
+   *   destroy the objects used by its callbacks.
+   */
+  [[nodiscard]]
+  RCLCPP_PUBLIC
+  virtual
+  bool shutdown_callbacks();
+
   /// Disable callbacks from being called
   /**
    * This function temporary removes the on_new_message_callback to prevent it from being called.
    */
+  [[deprecated("use shutdown_callbacks() instead")]]
   RCLCPP_PUBLIC
   virtual
   void disable_callbacks();
@@ -238,8 +264,9 @@ public:
   /// Enable the callbacks to be called
   /**
     * This function sets back the on_new_message_callback if it was previously removed in
-    * disable_callbacks().
+    * disable_callbacks(). Has no effect after shutdown_callbacks().
     */
+  [[deprecated("create a new subscription after shutdown_callbacks() instead")]]
   RCLCPP_PUBLIC
   virtual
   void enable_callbacks();
