@@ -59,29 +59,14 @@ struct Worker
   }
 
   /**
-   * This function is for normal unblocking, when there is
-   * no risk that the worker might get deleted. This version
-   * is more performant, as the notified thread will not directly
-   * run into the locked mutex.
+   * Wakes up the worker. Notifies while holding the mutex: every Worker lives on the stack
+   * of the thread it blocks, which may return and destroy it as soon as it sees wakeup.
+   *
+   * Must be called while holding the WorkerQueue's workers_mutex, from popping the worker
+   * until this returns: a worker whose timed block ran out takes that mutex to remove itself
+   * from the queue before it returns.
    */
   void unblock()
-  {
-    {
-      std::unique_lock lk(mutex);
-      wakeup = true;
-    }
-    condition_variable.notify_one();
-  }
-
-  /*
-   * This function shall be used if there is a risk that the worker
-   * might get deleted after wakeup. This function is supposed to
-   * be used in the shutdown case.
-   * This function is less performant as the unblock function, as
-   * the notofied thread may be tempoarlily blocked again until the
-   * mutex is released.
-   */
-  void unblock_thread_safe()
   {
     std::unique_lock lk(mutex);
     wakeup = true;
@@ -149,7 +134,7 @@ struct WorkerQueue
   /**
    * Removes all blocked workers from the queue and marks the queue as
    * released. Returns the removed workers, the caller must unblock them
-   * after dropping the lock.
+   * before dropping the lock.
    */
   std::deque<Worker *> release_all_worker_threads()
   {
@@ -489,18 +474,15 @@ private:
    */
   void unblock_one_worker_thread()
   {
-    Worker * worker = nullptr;
-    {
-      std::scoped_lock l(ready_callback_groups_mutex, worker_queue.workers_mutex);
-      if(worker_checking_for_work) {
-        return;
-      }
-      worker = worker_queue.pop_blocked_worker_thread();
-      if(worker == nullptr) {
-        return;
-      }
-      worker_checking_for_work = true;
+    std::scoped_lock l(ready_callback_groups_mutex, worker_queue.workers_mutex);
+    if(worker_checking_for_work) {
+      return;
     }
+    Worker * worker = worker_queue.pop_blocked_worker_thread();
+    if(worker == nullptr) {
+      return;
+    }
+    worker_checking_for_work = true;
     worker->unblock();
   }
 
@@ -533,13 +515,9 @@ private:
 
   void release_all_worker_threads()
   {
-    std::deque<Worker *> workers;
-    {
-      std::lock_guard lk(worker_queue.workers_mutex);
-      workers = worker_queue.release_all_worker_threads();
-    }
-    for(Worker * worker : workers) {
-      worker->unblock_thread_safe();
+    std::lock_guard lk(worker_queue.workers_mutex);
+    for(Worker * worker : worker_queue.release_all_worker_threads()) {
+      worker->unblock();
     }
   }
 
