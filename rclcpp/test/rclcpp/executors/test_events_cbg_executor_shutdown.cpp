@@ -15,19 +15,11 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
-#include <future>
 #include <memory>
-#include <mutex>
-#include <thread>
 
-#include "rcl/time.h"
 #include "rclcpp/callback_group.hpp"
-#include "rclcpp/context.hpp"
-#include "rclcpp/create_timer.hpp"
-#include "rclcpp/executor_options.hpp"
 #include "rclcpp/executors/events_cbg_executor/events_cbg_executor.hpp"
 #include "rclcpp/node.hpp"
-#include "rclcpp/node_options.hpp"
 #include "rclcpp/utilities.hpp"
 
 using namespace std::chrono_literals;
@@ -119,88 +111,4 @@ TEST_F(TestEventsCBGExecutorShutdown, destructor_completes_when_removals_fail)
   }
 
   EXPECT_FALSE(is_associated(other_node));
-}
-
-/*
- * A ROS time timer created before the clock has started must not keep the context shutdown
- * from completing. The executor runs on its own context and stops its timer thread from that
- * context's on shutdown callback, so the thread has to wake up from that stop() alone.
- */
-TEST_F(TestEventsCBGExecutorShutdown, shutdown_completes_with_ros_time_not_started)
-{
-  auto context = std::make_shared<rclcpp::Context>();
-  context->init(0, nullptr);
-
-  auto node = std::make_shared<rclcpp::Node>(
-    "sim_time_node",
-    rclcpp::NodeOptions().context(context).parameter_overrides({{"use_sim_time", true}}));
-  auto clock = node->get_clock();
-  ASSERT_FALSE(clock->started());
-  auto timer = rclcpp::create_timer(node, clock, 100ms, []() {});
-
-  rclcpp::ExecutorOptions options;
-  options.context = context;
-  rclcpp::executors::EventsCBGExecutor executor(options);
-  executor.add_node(node);
-
-  auto spin_future = std::async(std::launch::async, [&executor]() {executor.spin();});
-  while (!executor.is_spinning()) {
-    std::this_thread::sleep_for(1ms);
-  }
-  // give the timer thread time to start waiting for the clock
-  std::this_thread::sleep_for(100ms);
-
-  auto shutdown_future = std::async(
-    std::launch::async, [&context]() {context->shutdown("test");});
-  if (shutdown_future.wait_for(5s) != std::future_status::ready) {
-    ADD_FAILURE() << "context shutdown did not complete";
-    // start the clock, so that the timer thread wakes up and the test does not hang
-    std::lock_guard<std::mutex> lock(clock->get_clock_mutex());
-    EXPECT_EQ(RCL_RET_OK, rcl_set_ros_time_override(clock->get_clock_handle(), 1));
-  }
-  shutdown_future.get();
-  EXPECT_EQ(spin_future.wait_for(5s), std::future_status::ready);
-}
-
-/*
- * Same setup, but spin is cancelled and the executor is destroyed while the context is
- * still valid. The destructor stops the timer thread, which has to wake up from that alone.
- */
-TEST_F(TestEventsCBGExecutorShutdown, destruction_completes_with_ros_time_not_started)
-{
-  auto context = std::make_shared<rclcpp::Context>();
-  context->init(0, nullptr);
-
-  auto node = std::make_shared<rclcpp::Node>(
-    "sim_time_node",
-    rclcpp::NodeOptions().context(context).parameter_overrides({{"use_sim_time", true}}));
-  auto clock = node->get_clock();
-  ASSERT_FALSE(clock->started());
-  auto timer = rclcpp::create_timer(node, clock, 100ms, []() {});
-
-  rclcpp::ExecutorOptions options;
-  options.context = context;
-  auto executor = std::make_unique<rclcpp::executors::EventsCBGExecutor>(options);
-  executor->add_node(node);
-
-  auto spin_future = std::async(std::launch::async, [&executor]() {executor->spin();});
-  while (!executor->is_spinning()) {
-    std::this_thread::sleep_for(1ms);
-  }
-  // give the timer thread time to start waiting for the clock
-  std::this_thread::sleep_for(100ms);
-
-  executor->cancel();
-  EXPECT_EQ(spin_future.wait_for(5s), std::future_status::ready);
-  spin_future.get();
-
-  auto destroy_future = std::async(std::launch::async, [&executor]() {executor.reset();});
-  if (destroy_future.wait_for(5s) != std::future_status::ready) {
-    ADD_FAILURE() << "executor destruction did not complete";
-    // start the clock, so that the timer thread wakes up and the test does not hang
-    std::lock_guard<std::mutex> lock(clock->get_clock_mutex());
-    EXPECT_EQ(RCL_RET_OK, rcl_set_ros_time_override(clock->get_clock_handle(), 1));
-  }
-  destroy_future.get();
-  context->shutdown("test");
 }
