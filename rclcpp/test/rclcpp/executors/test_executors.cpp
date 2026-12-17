@@ -1138,10 +1138,12 @@ TYPED_TEST(TestExecutors, destructionCompletesWithRosTimeNotStarted)
 
   rclcpp::ExecutorOptions options;
   options.context = context;
-  auto executor = std::make_unique<ExecutorType>(options);
+  // plain new and delete, as a smart pointer to the deprecated EventsExecutor can cause a
+  // deprecation warning on Windows (see #2692)
+  auto executor = new ExecutorType(options);
   executor->add_node(node);
 
-  auto spin_future = std::async(std::launch::async, [&executor]() {executor->spin();});
+  auto spin_future = std::async(std::launch::async, [executor]() {executor->spin();});
   while (!executor->is_spinning()) {
     std::this_thread::sleep_for(1ms);
   }
@@ -1152,7 +1154,7 @@ TYPED_TEST(TestExecutors, destructionCompletesWithRosTimeNotStarted)
   EXPECT_EQ(spin_future.wait_for(5s), std::future_status::ready);
   spin_future.get();
 
-  auto destroy_future = std::async(std::launch::async, [&executor]() {executor.reset();});
+  auto destroy_future = std::async(std::launch::async, [executor]() {delete executor;});
   if (destroy_future.wait_for(5s) != std::future_status::ready) {
     ADD_FAILURE() << "executor destruction did not complete";
     // start the clock, so that a waiting timer thread wakes up and the test does not hang
