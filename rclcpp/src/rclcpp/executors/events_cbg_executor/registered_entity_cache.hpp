@@ -114,22 +114,22 @@ struct RegisteredEntityCache
 {
   RegisteredEntityCache(
     CBGScheduler & scheduler, TimerManager & timer_manager,
-    const rclcpp::CallbackGroup::SharedPtr & callback_group)
+    const rclcpp::CallbackGroup::SharedPtr & callback_group,
+    CBGScheduler::CallbackGroupHandle & scheduler_cbg_handle)
   : callback_group_weak_ptr(callback_group),
-    scheduler_cbg_handle(*scheduler.add_callback_group(callback_group)),
+    scheduler_cbg_handle(scheduler_cbg_handle),
     timer_manager(timer_manager)
   {
-    auto cbg_gc = callback_group->get_notify_guard_condition();
+    notify_guard_condition = callback_group->get_notify_guard_condition();
 
-    if(cbg_gc) {
-      // register guard condition for the callback group with the handler
-      // this makes sure, that we pick up new entities in case the guard
-      // condition is triggered
-      add_guard_condition_event(
-        cbg_gc, [&scheduler]() {
-          scheduler.trigger_sync();
-        }
-      );
+    if(notify_guard_condition) {
+      // Triggered if an entity was added to the callback group, or if the callback group was
+      // destroyed. May be called from any thread and while holding locks, therefore we only
+      // queue the event. The handle outlives this callback, as it is cleared by our destructor.
+      notify_guard_condition->set_on_trigger_callback(
+        [&scheduler, &scheduler_cbg_handle](size_t) {
+          scheduler.add_management_event(&scheduler_cbg_handle, SynchronizeGroupEvent{});
+        });
     }
   }
 
@@ -139,7 +139,7 @@ struct RegisteredEntityCache
   EntityCache<rclcpp::ServiceBase> services_cache;
   EntityCache<rclcpp::Waitable> waitables_cache;
 
-  std::vector<GuardConditionWithFunction> guard_conditions;
+  rclcpp::GuardCondition::SharedPtr notify_guard_condition;
 
   rclcpp::CallbackGroup::WeakPtr callback_group_weak_ptr;
   CBGScheduler::CallbackGroupHandle & scheduler_cbg_handle;
@@ -148,8 +148,8 @@ struct RegisteredEntityCache
 
   ~RegisteredEntityCache()
   {
-    for (const auto & gc_ref : guard_conditions) {
-      gc_ref.guard_condition->set_on_trigger_callback(nullptr);
+    if(notify_guard_condition) {
+      notify_guard_condition->set_on_trigger_callback(nullptr);
     }
 
     // The cache entries run their remove callbacks when destroyed, and those use timer_manager.
@@ -288,26 +288,6 @@ struct RegisteredEntityCache
     });
 
     return true;
-  }
-
-  /**
-   * Register special case guard conditions.
-   * These guard conditions can be registered to a callback, that will
-   * be executed within the executor worker context on trigger.
-   *
-   * Note, there is currently no way, to deregister these guard conditions
-   */
-  void add_guard_condition_event(
-    rclcpp::GuardCondition::SharedPtr ptr,
-    std::function<void(void)> fun)
-  {
-    auto & new_entry = guard_conditions.emplace_back(std::move(ptr), std::move(fun));
-
-    if (new_entry.handle_guard_condition_fun) {
-      new_entry.guard_condition->set_on_trigger_callback(
-        scheduler_cbg_handle.get_ready_callback_for_entity(CBGScheduler::CallbackEventType(
-              new_entry.handle_guard_condition_fun)));
-    }
   }
 };
 }  // namespace cbg_executor

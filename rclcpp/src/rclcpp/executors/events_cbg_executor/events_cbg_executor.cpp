@@ -12,11 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <algorithm>
 #include <chrono>
 #include <exception>
 #include <functional>
+#include <future>
 #include <memory>
-#include <set>
+#include <type_traits>
+#include <utility>
+#include <variant>
 #include <vector>
 
 #include "rcpputils/scope_exit.hpp"
@@ -56,25 +60,18 @@ struct GlobalWeakExecutableCache
     const rclcpp::GuardCondition::SharedPtr & ptr,
     std::function<void(void)> fun)
   {
-    guard_conditions.emplace_back(ptr, std::move(fun));
+    guard_conditions.emplace_back(ptr, fun);
 
-    // reset all lambdas in case the guard_conditions vector
-    // was resized and the entry ptrs were moved
-    for (auto & entry : guard_conditions) {
-      entry.guard_condition->set_on_trigger_callback(
-        [ptr = &entry](size_t nr_events) {
-          for (size_t i = 0; i < nr_events; i++) {
-            if (ptr->handle_guard_condition_fun) {
-              ptr->handle_guard_condition_fun();
-            }
+    // The callback must not reference the entry, as it
+    // is moved if the guard_conditions vector changes
+    ptr->set_on_trigger_callback(
+      [fun = std::move(fun)](size_t nr_events) {
+        for (size_t i = 0; i < nr_events; i++) {
+          if (fun) {
+            fun();
           }
-        });
-    }
-  }
-
-  void clear()
-  {
-    guard_conditions.clear();
+        }
+      });
   }
 };
 }  // namespace cbg_executor
@@ -83,17 +80,14 @@ EventsCBGExecutor::EventsCBGExecutor(
   const rclcpp::ExecutorOptions & options,
   size_t number_of_threads,
   std::chrono::nanoseconds next_exec_timeout)
-: scheduler(std::make_unique<cbg_executor::FirstInFirstOutScheduler>([this] () {
-      needs_callback_group_resync = true;
-  })),
+: scheduler(std::make_unique<cbg_executor::FirstInFirstOutScheduler>()),
   next_exec_timeout_(next_exec_timeout),
   spinning(false),
   interrupt_guard_condition_(std::make_shared<rclcpp::GuardCondition>(options.context) ),
   shutdown_guard_condition_(std::make_shared<rclcpp::GuardCondition>(options.context) ),
   context_(options.context),
   timer_manager(std::make_unique<cbg_executor::TimerManager>(context_)),
-  global_executable_cache(std::make_unique<cbg_executor::GlobalWeakExecutableCache>() ),
-  nodes_executable_cache(std::make_unique<cbg_executor::GlobalWeakExecutableCache>() )
+  global_executable_cache(std::make_unique<cbg_executor::GlobalWeakExecutableCache>() )
 {
   global_executable_cache->add_guard_condition_event (
         interrupt_guard_condition_,
@@ -167,10 +161,9 @@ void EventsCBGExecutor::shutdown()
 
 void EventsCBGExecutor::remove_all_nodes_and_callback_groups()
 {
-  // Removing an entity throws when it is no longer associated with this executor, which
-  // happens when it was removed through another executor. This runs on shutdown, where the
-  // error can only be reported, and one stale entity must not keep the others associated with
-  // an executor that is going away.
+  // The workers may not execute management events any more, therefore everything is released
+  // directly. This runs on shutdown, where an error can only be reported, and one entity must
+  // not keep the others associated with an executor that is going away.
   const auto attempt = [](auto && remove) {
       try {
         remove();
@@ -182,51 +175,76 @@ void EventsCBGExecutor::remove_all_nodes_and_callback_groups()
       }
     };
 
-  std::vector<node_interfaces::NodeBaseInterface::WeakPtr> added_nodes_cpy;
+  // Pending add and remove requests will find nothing to do
+  std::vector<NodeData> nodes;
   {
     std::lock_guard lock{added_nodes_mutex_};
-    added_nodes_cpy = added_nodes;
+    nodes.swap(added_nodes);
   }
 
-  for (const node_interfaces::NodeBaseInterface::WeakPtr & node_weak_ptr : added_nodes_cpy) {
-    const node_interfaces::NodeBaseInterface::SharedPtr & node_ptr = node_weak_ptr.lock();
-    if (node_ptr) {
-      attempt([this, &node_ptr]() {remove_node(node_ptr, false);});
+  for (const NodeData & added : nodes) {
+    added.notify_guard_condition->set_on_trigger_callback(nullptr);
+
+    const auto node_ptr = added.node.lock();
+    if (!node_ptr) {
+      continue;
     }
+
+    attempt([this, &node_ptr]() {
+        node_ptr->for_each_callback_group(
+          [this](const rclcpp::CallbackGroup::SharedPtr & cbg) {
+            unregister_event_callbacks(cbg);
+          });
+      });
+
+    // must be last, as the node may be added to another executor from here on
+    node_ptr->get_associated_with_executor_atomic().store(false);
   }
 
-  std::vector<rclcpp::CallbackGroup::WeakPtr> added_cbgs_cpy;
+  std::vector<AddedCallbackGroup> groups;
   {
     std::lock_guard lock{added_callback_groups_mutex_};
-    added_cbgs_cpy = added_callback_groups;
+    groups.swap(added_callback_groups);
   }
 
-  for (const auto & weak_ptr : added_cbgs_cpy) {
-    auto shr_ptr = weak_ptr.lock();
-    if (shr_ptr) {
-      attempt([this, &shr_ptr]() {remove_callback_group(shr_ptr, false);});
+  for (const AddedCallbackGroup & added : groups) {
+    const auto group_ptr = added.callback_group.lock();
+    if (!group_ptr) {
+      continue;
     }
+
+    attempt([this, &group_ptr]() {unregister_event_callbacks(group_ptr);});
+
+    group_ptr->get_associated_with_executor_atomic().store(false);
   }
 }
 
 bool EventsCBGExecutor::execute_previous_ready_executables_until(
-  const std::chrono::time_point<std::chrono::steady_clock> & stop_time)
+  const std::chrono::time_point<std::chrono::steady_clock> & stop_time,
+  bool & management_events_executed)
 {
   bool found_work = false;
+  management_events_executed = false;
 
   const uint64_t last_ready_id = cbg_executor::GlobalEventIdProvider::get_last_id();
 
   while(true) {
     auto ready_entity = scheduler->get_next_ready_entity(last_ready_id);
-    if(!ready_entity.entity) {
+    if(ready_entity.management_event_pending) {
+      execute_management_events();
+      management_events_executed = true;
+    } else if(ready_entity.entity) {
+      found_work = true;
+
+      ready_entity.entity->execute_function();
+
+      // Release the entity first. It must not be kept alive by us,
+      // after somebody was informed that its callback group was removed.
+      ready_entity.entity->execute_function = nullptr;
+      scheduler->mark_entity_as_executed(*ready_entity.entity, false);
+    } else {
       break;
     }
-
-    found_work = true;
-
-    ready_entity.entity->execute_function();
-
-    scheduler->mark_entity_as_executed(*ready_entity.entity);
 
     if(std::chrono::steady_clock::now() >= stop_time) {
       break;
@@ -243,123 +261,487 @@ EventsCBGExecutor::get_number_of_threads() const
   return number_of_threads_;
 }
 
-void EventsCBGExecutor::trigger_callback_group_sync()
+template<typename CallbackGroupHandleT>
+bool EventsCBGExecutor::handle_synchronize_group_event(CallbackGroupHandleT & handle)
 {
-  if(in_shutdown) {
-    return;
+  std::scoped_lock l(callback_groups_mutex);
+
+  for (const CallbackGroupData & d : callback_groups) {
+    if (&d.registered_entities->scheduler_cbg_handle == &handle) {
+      if (d.registered_entities->regenerate_events()) {
+        return false;
+      }
+      break;
+    }
   }
 
-  needs_callback_group_resync = true;
+  // The callback group was destroyed without removing it from the executor
 
-  if (!spinning) {
-    sync_callback_groups();
-  } else {
-    scheduler->unblock_one_worker_thread();
+  if (scheduler->is_delete_pending(&handle)) {
+    // The node of the callback group is being removed,
+    // and somebody may wait for the delete event.
+    return false;
+  }
+
+  delete_callback_group_data(handle);
+
+  {
+    std::lock_guard lock{added_callback_groups_mutex_};
+    added_callback_groups.erase(
+      std::remove_if(
+        added_callback_groups.begin(), added_callback_groups.end(),
+        [](const AddedCallbackGroup & added) {return added.callback_group.expired();}),
+      added_callback_groups.end());
+  }
+
+  // Every node has a default callback group, therefore
+  // we also end up here if a node was destroyed.
+  remove_destroyed_nodes();
+
+  return true;
+}
+
+void EventsCBGExecutor::remove_destroyed_nodes()
+{
+  {
+    std::lock_guard lock{added_nodes_mutex_};
+    for (auto it = added_nodes.begin(); it != added_nodes.end(); ) {
+      if (it->node.expired()) {
+        it->notify_guard_condition->set_on_trigger_callback(nullptr);
+        it = added_nodes.erase(it);
+      } else {
+        ++it;
+      }
+    }
+  }
+
+  // The callback groups may outlive their node
+  for (CallbackGroupData & d : callback_groups) {
+    if (d.origin != CallbackGroupData::Origin::Node || !d.node.expired()) {
+      continue;
+    }
+
+    if (is_manually_added(d.callback_group)) {
+      d.origin = CallbackGroupData::Origin::ManualAdded;
+      continue;
+    }
+
+    cbg_executor::DeleteCallbackGroupEvent delete_event;
+    delete_event.callback_group = d.callback_group.lock();
+    scheduler->add_management_event(
+      &d.registered_entities->scheduler_cbg_handle, std::move(delete_event));
   }
 }
 
-void EventsCBGExecutor::sync_callback_groups()
+template<typename CallbackGroupHandleT>
+void EventsCBGExecutor::handle_delete_callback_group_event(
+  CallbackGroupHandleT & handle, const rclcpp::CallbackGroup::SharedPtr & callback_group)
 {
-  if (!needs_callback_group_resync.load(std::memory_order_acquire)) {
-    return;
+  std::scoped_lock l(callback_groups_mutex);
+
+  delete_callback_group_data(handle);
+
+  // must be last, as the callback group may be added again from here on
+  if (callback_group) {
+    release_added_callback_group(callback_group);
+  }
+}
+
+template<typename CallbackGroupHandleT>
+void EventsCBGExecutor::delete_callback_group_data(CallbackGroupHandleT & handle)
+{
+  // Search by handle, as the callback group itself may not exist any more
+  auto it = std::find_if(
+    callback_groups.begin(), callback_groups.end(),
+    [&handle](const CallbackGroupData & d) {
+      return &d.registered_entities->scheduler_cbg_handle == &handle;
+    });
+
+  // May already be removed, e.g. by a shutdown
+  if (it != callback_groups.end()) {
+    // This unregisters the callbacks of all entities. Must be done under the lock, as it would
+    // also unregister the callbacks of a new entry, if the callback group is added again.
+    callback_groups.erase(it);
   }
 
-  if (!needs_callback_group_resync.exchange(false) ) {
+  // The timer threads may still be about to call a ready callback that references the handle.
+  // The timers are unregistered by now, therefore no new calls can show up after this.
+  timer_manager->wait_for_pending_callbacks();
+
+  // must be after the erase, as the entry references the handle
+  scheduler->remove_callback_group(&handle);
+}
+
+void EventsCBGExecutor::release_added_callback_group(
+  const rclcpp::CallbackGroup::SharedPtr & callback_group)
+{
+  std::lock_guard lock{added_callback_groups_mutex_};
+
+  auto it = std::find_if(
+    added_callback_groups.begin(), added_callback_groups.end(),
+    [&callback_group](const AddedCallbackGroup & added) {
+      return rclcpp::detail::weak_ptr_refers_to(added.callback_group, callback_group);
+    });
+
+  // Not in the list, if it was added by a node
+  if (it != added_callback_groups.end()) {
+    added_callback_groups.erase(it);
+    callback_group->get_associated_with_executor_atomic().store(false);
+  }
+}
+
+void EventsCBGExecutor::release_added_node(
+  const rclcpp::node_interfaces::NodeBaseInterface::SharedPtr & node)
+{
+  std::lock_guard lock{added_nodes_mutex_};
+
+  auto it = std::find_if(
+    added_nodes.begin(), added_nodes.end(),
+    [&node](const NodeData & added) {
+      return rclcpp::detail::weak_ptr_refers_to(added.node, node);
+    });
+
+  // May already be released by a shutdown
+  if (it != added_nodes.end()) {
+    added_nodes.erase(it);
+    node->get_associated_with_executor_atomic().store(false);
+  }
+}
+
+void EventsCBGExecutor::execute_management_events()
+{
+  while (auto next = scheduler->get_next_management_event()) {
+    std::visit([this, &next](auto & event) {
+        using T = std::decay_t<decltype(event)>;
+        if constexpr (std::is_same_v<T, cbg_executor::AddCallbackGroupEvent>) {
+          if (handle_add_callback_group_event(event.callback_group)) {
+            event.added.set_value();
+          }
+        } else if constexpr (std::is_same_v<T, cbg_executor::AddNodeEvent>) {
+          if (handle_add_node_event(event.node)) {
+            event.added.set_value();
+          }
+        } else if constexpr (std::is_same_v<T, cbg_executor::FinalizeCallbackGroupEvent>) {
+          handle_finalize_callback_group_event(std::move(event));
+        } else if constexpr (std::is_same_v<T, cbg_executor::FinalizeNodeEvent>) {
+          handle_finalize_node_event(std::move(event));
+        } else if constexpr (std::is_same_v<T, cbg_executor::DeleteCallbackGroupEvent>) {
+          handle_delete_callback_group_event(*next->callback_handle, event.callback_group);
+          // the handle does not exist any more
+          next->callback_handle = nullptr;
+          // Drop our reference first, so that the callback group is not
+          // kept alive by us, after the waiting thread was informed.
+          event.callback_group.reset();
+          event.deleted.set_value();
+          if (event.node_removal && --event.node_removal->pending_groups == 0) {
+            finish_node_removal(*event.node_removal);
+          }
+        } else if constexpr (std::is_same_v<T, cbg_executor::SynchronizeNodeEvent>) {
+          handle_synchronize_node_event(event);
+        } else if constexpr (std::is_same_v<T, cbg_executor::SynchronizeGroupEvent>) {
+          if (handle_synchronize_group_event(*next->callback_handle)) {
+            // the handle does not exist any more
+            next->callback_handle = nullptr;
+          }
+        } else {
+          static_assert(!sizeof(T), "unhandled management event");
+        }
+      }, next->event);
+
+    if (next->callback_handle) {
+      scheduler->mark_management_event_as_executed(next->callback_handle);
+    }
+  }
+}
+
+void EventsCBGExecutor::execute_management_events_if_not_spinning()
+{
+  if (!spinning) {
+    execute_management_events();
+  }
+}
+
+void EventsCBGExecutor::stop_spinning()
+{
+  spinning.store(false);
+  cancel_requested_.store(false);
+
+  // Events may have been queued after the last worker checked for them, e.g. the deletion of a
+  // callback group by its last callback. This must happen after spinning was cleared. Otherwise
+  // an event could be missed, that was queued by a thread that still saw us spinning.
+  try {
+    execute_management_events();
+  } catch (const std::exception & e) {
+    // we are called by a scope exit, and must not throw
+    RCLCPP_ERROR(
+      rclcpp::get_logger("rclcpp"), "failed to execute management events: %s", e.what());
+  } catch (...) {
+    RCLCPP_ERROR(rclcpp::get_logger("rclcpp"), "failed to execute management events");
+  }
+}
+
+std::shared_future<void> EventsCBGExecutor::queue_add_callback_group_event(
+  const rclcpp::CallbackGroup::SharedPtr & callback_group)
+{
+  cbg_executor::AddCallbackGroupEvent event;
+  event.callback_group = callback_group;
+  std::shared_future<void> added = event.added.get_future().share();
+
+  scheduler->add_management_event(std::move(event));
+
+  return added;
+}
+
+std::shared_future<void> EventsCBGExecutor::queue_add_node_event(
+  const rclcpp::node_interfaces::NodeBaseInterface::SharedPtr & node)
+{
+  cbg_executor::AddNodeEvent event;
+  event.node = node;
+  std::shared_future<void> added = event.added.get_future().share();
+
+  scheduler->add_management_event(std::move(event));
+
+  return added;
+}
+
+bool EventsCBGExecutor::handle_add_callback_group_event(
+  const rclcpp::CallbackGroup::SharedPtr & callback_group)
+{
+  std::scoped_lock l(callback_groups_mutex);
+
+  if (in_shutdown) {
+    release_added_callback_group(callback_group);
+    return false;
+  }
+
+  create_callback_group_data(callback_group, CallbackGroupData::Origin::ManualAdded, {});
+
+  std::lock_guard lock{added_callback_groups_mutex_};
+  for (AddedCallbackGroup & added : added_callback_groups) {
+    if (rclcpp::detail::weak_ptr_refers_to(added.callback_group, callback_group)) {
+      added.state = AssociationState::Added;
+    }
+  }
+
+  return true;
+}
+
+bool EventsCBGExecutor::handle_add_node_event(
+  const rclcpp::node_interfaces::NodeBaseInterface::SharedPtr & node)
+{
+  std::scoped_lock l(callback_groups_mutex);
+
+  if (in_shutdown) {
+    release_added_node(node);
+    return false;
+  }
+
+  std::shared_ptr<std::atomic_bool> sync_pending;
+  {
+    std::lock_guard lock{added_nodes_mutex_};
+    for (NodeData & added : added_nodes) {
+      if (rclcpp::detail::weak_ptr_refers_to(added.node, node)) {
+        added.state = AssociationState::Added;
+        sync_pending = added.sync_pending;
+      }
+    }
+  }
+
+  if (!sync_pending) {
+    // released by a shutdown in the meantime
+    return false;
+  }
+
+  // Register the guard condition first, so that we don't miss groups that are created in the
+  // meantime. The callback may be called from any thread and while holding locks of the node,
+  // therefore it only queues the event. It is also called for every new entity of the node.
+  node->get_shared_notify_guard_condition()->set_on_trigger_callback(
+    [this, weak_node = node_interfaces::NodeBaseInterface::WeakPtr(node), sync_pending](size_t) {
+      if (!sync_pending->exchange(true)) {
+        scheduler->add_management_event(
+          cbg_executor::SynchronizeNodeEvent{weak_node, sync_pending});
+      }
+    });
+
+  create_callback_groups_of_node(node);
+
+  return true;
+}
+
+void EventsCBGExecutor::handle_synchronize_node_event(
+  const cbg_executor::SynchronizeNodeEvent & event)
+{
+  event.sync_pending->store(false);
+
+  // Declared before the lock, as this may be the last reference to the node
+  const auto node = event.node.lock();
+  if (!node) {
     return;
   }
 
   std::scoped_lock l(callback_groups_mutex);
 
-
-  std::vector<std::pair<CallbackGroupData *, rclcpp::CallbackGroup::SharedPtr>> cur_group_data;
-  cur_group_data.reserve(callback_groups.size() );
-
-  for (CallbackGroupData & d : callback_groups) {
-    auto p = d.callback_group.lock();
-    if (p) {
-      cur_group_data.emplace_back(&d, std::move(p) );
+  {
+    std::lock_guard lock{added_nodes_mutex_};
+    if (std::none_of(
+        added_nodes.begin(), added_nodes.end(),
+        [&node](const NodeData & added) {
+          return added.state == AssociationState::Added &&
+                 rclcpp::detail::weak_ptr_refers_to(added.node, node);
+        }))
+    {
+      // removed in the meantime, or is being removed
+      return;
     }
   }
 
-  std::vector<CallbackGroupData> next_group_data;
+  create_callback_groups_of_node(node);
+}
 
-  std::set<CallbackGroup *> added_cbgs;
-
-  auto insert_data =
-    [&cur_group_data, &next_group_data, &added_cbgs,
-      this](rclcpp::CallbackGroup::SharedPtr && cbg, CallbackGroupData::Origin origin) {
-      // nodes may share callback groups, therefore we need to make sure we only add them once
-      if (added_cbgs.find(cbg.get() ) != added_cbgs.end() ) {
-        return;
+void EventsCBGExecutor::create_callback_groups_of_node(
+  const rclcpp::node_interfaces::NodeBaseInterface::SharedPtr & node)
+{
+  node->for_each_callback_group(
+    [this, &node](const rclcpp::CallbackGroup::SharedPtr & cbg) {
+      if (cbg->automatically_add_to_executor_with_node()) {
+        create_callback_group_data(cbg, CallbackGroupData::Origin::Node, node);
       }
+    });
+}
 
-      added_cbgs.insert(cbg.get() );
+std::shared_future<void> EventsCBGExecutor::queue_finalize_callback_group_event(
+  const rclcpp::CallbackGroup::SharedPtr & callback_group)
+{
+  cbg_executor::FinalizeCallbackGroupEvent event;
+  event.callback_group = callback_group;
+  std::shared_future<void> deleted = event.deleted.get_future().share();
 
-      for (const auto & pair : cur_group_data) {
-        if (pair.second == cbg) {
-          next_group_data.push_back(std::move(*pair.first) );
-          // call regenerate, in case something changed in the group
-          next_group_data.back().registered_entities->regenerate_events();
-          return;
-        }
-      }
+  scheduler->add_management_event(std::move(event));
 
-      CallbackGroupData new_entry{.callback_group = cbg,
-        .registered_entities = std::make_unique<cbg_executor::RegisteredEntityCache>(*scheduler,
-        *timer_manager, cbg), .origin = origin};
-      new_entry.registered_entities->regenerate_events();
-      next_group_data.push_back(std::move(new_entry) );
-    };
+  return deleted;
+}
+
+void EventsCBGExecutor::handle_finalize_callback_group_event(
+  cbg_executor::FinalizeCallbackGroupEvent event)
+{
+  // the lock also makes sure, that the handle is not deleted while we use it
+  std::scoped_lock l(callback_groups_mutex);
+
+  for (const CallbackGroupData & d : callback_groups) {
+    if (rclcpp::detail::weak_ptr_refers_to(d.callback_group, event.callback_group)) {
+      cbg_executor::DeleteCallbackGroupEvent delete_event;
+      delete_event.callback_group = std::move(event.callback_group);
+      delete_event.deleted = std::move(event.deleted);
+      scheduler->add_management_event(
+        &d.registered_entities->scheduler_cbg_handle, std::move(delete_event));
+      return;
+    }
+  }
+
+  // Not known to the scheduler, e.g. because it was not synchronized yet
+  release_added_callback_group(event.callback_group);
+  event.deleted.set_value();
+}
+
+std::shared_future<void> EventsCBGExecutor::queue_finalize_node_event(
+  const rclcpp::node_interfaces::NodeBaseInterface::SharedPtr & node)
+{
+  cbg_executor::FinalizeNodeEvent event;
+  event.node = node;
+  std::shared_future<void> removed = event.removed.get_future().share();
+
+  scheduler->add_management_event(std::move(event));
+
+  return removed;
+}
+
+void EventsCBGExecutor::handle_finalize_node_event(cbg_executor::FinalizeNodeEvent event)
+{
+  auto removal = std::make_shared<cbg_executor::NodeRemoval>();
+  removal->node = std::move(event.node);
+  removal->removed = std::move(event.removed);
 
   {
-    std::vector<rclcpp::CallbackGroup::WeakPtr> added_cbgs_cpy;
-    {
-      std::lock_guard lock{added_callback_groups_mutex_};
-      added_cbgs_cpy = added_callback_groups;
-    }
+    // The delete events also need this lock, therefore
+    // none of them can finish before all of them are queued
+    std::scoped_lock l(callback_groups_mutex);
 
-    std::vector<node_interfaces::NodeBaseInterface::WeakPtr> added_nodes_cpy;
-    {
-      std::lock_guard lock{added_nodes_mutex_};
-      added_nodes_cpy = added_nodes;
-    }
+    removal->node->get_shared_notify_guard_condition()->set_on_trigger_callback(nullptr);
 
-    // *3 is a rough estimate of how many callback_group a node may have
-    next_group_data.reserve(added_cbgs_cpy.size() + (added_nodes_cpy.size() * 3));
-
-    nodes_executable_cache->clear();
-
-    for (const node_interfaces::NodeBaseInterface::WeakPtr & node_weak_ptr : added_nodes_cpy) {
-      auto node_ptr = node_weak_ptr.lock();
-      if (node_ptr) {
-        node_ptr->for_each_callback_group(
-          [&insert_data](rclcpp::CallbackGroup::SharedPtr cbg) {
-            if (cbg->automatically_add_to_executor_with_node() ) {
-              insert_data(std::move(cbg), CallbackGroupData::Origin::Node);
-            }
-          });
-
-        // register node guard condition, and trigger
-        // resync on node change event
-        nodes_executable_cache->add_guard_condition_event(
-          node_ptr->get_shared_notify_guard_condition(),
-          [this]() {
-            scheduler->trigger_sync();
-          });
+    for (CallbackGroupData & d : callback_groups) {
+      if (!rclcpp::detail::weak_ptr_refers_to(d.node, removal->node)) {
+        continue;
       }
+
+      if (is_manually_added(d.callback_group)) {
+        // stays in the executor, until it is removed explicitly
+        d.origin = CallbackGroupData::Origin::ManualAdded;
+        d.node.reset();
+        continue;
+      }
+
+      removal->pending_groups++;
+      cbg_executor::DeleteCallbackGroupEvent delete_event;
+      delete_event.callback_group = d.callback_group.lock();
+      delete_event.node_removal = removal;
+      scheduler->add_management_event(
+        &d.registered_entities->scheduler_cbg_handle, std::move(delete_event));
     }
 
-    for (const rclcpp::CallbackGroup::WeakPtr & cbg : added_cbgs_cpy) {
-      auto p = cbg.lock();
-      if (p) {
-        insert_data(std::move(p), CallbackGroupData::Origin::ManualAdded);
-      }
+    if (removal->pending_groups != 0) {
+      // will be finished by the last delete event
+      return;
     }
   }
 
-  // FIXME inform scheduler about remove cbgs
+  finish_node_removal(*removal);
+}
 
-  callback_groups.swap(next_group_data);
+void EventsCBGExecutor::finish_node_removal(cbg_executor::NodeRemoval & removal)
+{
+  release_added_node(removal.node);
+
+  // Drop our reference first, so that the node is not kept
+  // alive by us, after the waiting thread was informed.
+  removal.node.reset();
+  removal.removed.set_value();
+}
+
+bool EventsCBGExecutor::is_manually_added(const rclcpp::CallbackGroup::WeakPtr & callback_group)
+{
+  const auto shr_ptr = callback_group.lock();
+  if (!shr_ptr) {
+    return false;
+  }
+
+  std::lock_guard lock{added_callback_groups_mutex_};
+  return std::any_of(
+    added_callback_groups.begin(), added_callback_groups.end(),
+    [&shr_ptr](const AddedCallbackGroup & added) {
+      return rclcpp::detail::weak_ptr_refers_to(added.callback_group, shr_ptr);
+    });
+}
+
+void EventsCBGExecutor::create_callback_group_data(
+  const rclcpp::CallbackGroup::SharedPtr & callback_group, CallbackGroupData::Origin origin,
+  const node_interfaces::NodeBaseInterface::WeakPtr & node)
+{
+  for (CallbackGroupData & d : callback_groups) {
+    if (rclcpp::detail::weak_ptr_refers_to(d.callback_group, callback_group)) {
+      // already added
+      if (origin == CallbackGroupData::Origin::Node) {
+        d.node = node;
+      }
+      return;
+    }
+  }
+
+  auto * handle = scheduler->add_callback_group(callback_group);
+  CallbackGroupData new_entry{.callback_group = callback_group,
+    .registered_entities = std::make_unique<cbg_executor::RegisteredEntityCache>(*scheduler,
+    *timer_manager, callback_group, *handle), .origin = origin, .node = node};
+  new_entry.registered_entities->regenerate_events();
+  callback_groups.push_back(std::move(new_entry) );
 }
 
 void
@@ -375,22 +757,28 @@ EventsCBGExecutor::run(size_t this_thread_number, bool block_initially)
       scheduler->block_worker_thread(&worker);
     }
 
-    sync_callback_groups();
-
     auto ready_entity = scheduler->get_next_ready_entity();
-    if(!ready_entity.entity) {
-      scheduler->block_worker_thread(&worker);
-      continue;
-    }
 
     if(ready_entity.moreEntitiesReady) {
       scheduler->unblock_one_worker_thread();
     }
 
+    if(ready_entity.management_event_pending) {
+      execute_management_events();
+      continue;
+    }
+
+    if(!ready_entity.entity) {
+      scheduler->block_worker_thread(&worker);
+      continue;
+    }
+
     ready_entity.entity->execute_function();
 
-    scheduler->suppress_thread_wakeup();
-    scheduler->mark_entity_as_executed(*ready_entity.entity);
+    // Release the entity first. It must not be kept alive by us,
+    // after somebody was informed that its callback group was removed.
+    ready_entity.entity->execute_function = nullptr;
+    scheduler->mark_entity_as_executed(*ready_entity.entity, true);
   }
 }
 
@@ -403,16 +791,20 @@ EventsCBGExecutor::run(
   cbg_executor::Worker worker;
 
   while (rclcpp::ok(this->context_) && !cancel_requested_.load() ) {
-    sync_callback_groups();
-
     auto ready_entity = scheduler->get_next_ready_entity();
-    if(!ready_entity.entity) {
-      scheduler->block_worker_thread(&worker);
-      continue;
-    }
 
     if(ready_entity.moreEntitiesReady) {
       scheduler->unblock_one_worker_thread();
+    }
+
+    if(ready_entity.management_event_pending) {
+      execute_management_events();
+      continue;
+    }
+
+    if(!ready_entity.entity) {
+      scheduler->block_worker_thread(&worker);
+      continue;
     }
 
     try {
@@ -421,8 +813,10 @@ EventsCBGExecutor::run(
       exception_handler(e);
     }
 
-    scheduler->suppress_thread_wakeup();
-    scheduler->mark_entity_as_executed(*ready_entity.entity);
+    // Release the entity first. It must not be kept alive by us,
+    // after somebody was informed that its callback group was removed.
+    ready_entity.entity->execute_function = nullptr;
+    scheduler->mark_entity_as_executed(*ready_entity.entity, true);
   }
 }
 
@@ -433,9 +827,16 @@ void EventsCBGExecutor::spin_once_internal(std::chrono::nanoseconds timeout)
     return;
   }
 
-  sync_callback_groups();
+  const auto get_next_ready_entity = [this]() {
+      auto next = scheduler->get_next_ready_entity();
+      while(next.management_event_pending) {
+        execute_management_events();
+        next = scheduler->get_next_ready_entity();
+      }
+      return next;
+    };
 
-  auto ready_entity = scheduler->get_next_ready_entity();
+  auto ready_entity = get_next_ready_entity();
   if(!ready_entity.entity) {
     if (timeout < std::chrono::nanoseconds::zero()) {
       // can't use std::chrono::nanoseconds::max, as wait_for
@@ -450,7 +851,7 @@ void EventsCBGExecutor::spin_once_internal(std::chrono::nanoseconds timeout)
     // before returning, so the stack allocated worker is safe to use here
     scheduler->block_worker_thread_for(&worker, timeout);
 
-    ready_entity = scheduler->get_next_ready_entity();
+    ready_entity = get_next_ready_entity();
 
     if (!ready_entity.entity) {
       return;
@@ -459,7 +860,10 @@ void EventsCBGExecutor::spin_once_internal(std::chrono::nanoseconds timeout)
 
   ready_entity.entity->execute_function();
 
-  scheduler->mark_entity_as_executed(*ready_entity.entity);
+  // Release the entity first. It must not be kept alive by us,
+  // after somebody was informed that its callback group was removed.
+  ready_entity.entity->execute_function = nullptr;
+  scheduler->mark_entity_as_executed(*ready_entity.entity, false);
 }
 
 void
@@ -468,9 +872,7 @@ EventsCBGExecutor::spin_once(std::chrono::nanoseconds timeout)
   if (spinning.exchange(true) ) {
     throw std::runtime_error("spin_once() called while already spinning");
   }
-  RCPPUTILS_SCOPE_EXIT(
-    this->spinning.store(false);
-    this->cancel_requested_.store(false););
+  RCPPUTILS_SCOPE_EXIT(this->stop_spinning(););
   if (cancel_requested_.load()) {
     return;
   }
@@ -501,9 +903,7 @@ bool EventsCBGExecutor::collect_and_execute_ready_events(
   if (spinning.exchange(true) ) {
     throw std::runtime_error("collect_and_execute_ready_events() called while already spinning");
   }
-  RCPPUTILS_SCOPE_EXIT(
-    this->spinning.store(false);
-    this->cancel_requested_.store(false););
+  RCPPUTILS_SCOPE_EXIT(this->stop_spinning(););
   if (cancel_requested_.load()) {
     return false;
   }
@@ -517,21 +917,22 @@ bool EventsCBGExecutor::collect_and_execute_ready_events(
   bool had_work = false;
 
   while (rclcpp::ok(this->context_) && !cancel_requested_.load() && cur_time <= end_time) {
-    sync_callback_groups();
+    execute_management_events();
 
-    if (!execute_previous_ready_executables_until(end_time) ) {
+    bool management_events_executed = false;
+    const bool found_work =
+      execute_previous_ready_executables_until(end_time, management_events_executed);
+
+    had_work |= found_work;
+
+    if (!found_work && !management_events_executed) {
       return had_work;
     }
 
-    had_work = true;
-
-    // If entities were added, the collected work contained the request to resync
-    // the callback groups, and not yet the events of the new entities. In this
-    // case we need to resync and collect once more, even if we shall only collect
-    // once. Otherwise the new entities would not be served before the next call.
-    if (!recollect_if_no_work_available &&
-      !needs_callback_group_resync.load(std::memory_order_acquire))
-    {
+    // If entities were added, the collected work did not contain their events yet. In this
+    // case we need to collect once more, even if we shall only collect once. Otherwise the
+    // new entities would not be served before the next call.
+    if (!recollect_if_no_work_available && !management_events_executed) {
       // we are done
       return had_work;
     }
@@ -547,9 +948,7 @@ EventsCBGExecutor::spin()
   if (spinning.exchange(true)) {
     throw std::runtime_error("spin() called while already spinning");
   }
-  RCPPUTILS_SCOPE_EXIT(
-    this->spinning.store(false);
-    this->cancel_requested_.store(false););
+  RCPPUTILS_SCOPE_EXIT(this->stop_spinning(););
   if (cancel_requested_.load()) {
     return;
   }
@@ -574,9 +973,7 @@ void EventsCBGExecutor::spin(
   if (spinning.exchange(true) ) {
     throw std::runtime_error("spin() called while already spinning");
   }
-  RCPPUTILS_SCOPE_EXIT(
-    this->spinning.store(false);
-    this->cancel_requested_.store(false););
+  RCPPUTILS_SCOPE_EXIT(this->stop_spinning(););
   if (cancel_requested_.load()) {
     return;
   }
@@ -600,29 +997,9 @@ void
 EventsCBGExecutor::add_callback_group(
   const rclcpp::CallbackGroup::SharedPtr & group_ptr,
   const rclcpp::node_interfaces::NodeBaseInterface::SharedPtr & /*node_ptr*/,
-  bool notify)
+  bool /*notify*/)
 {
-  std::atomic_bool & has_executor = group_ptr->get_associated_with_executor_atomic();
-  if (has_executor.exchange(true)) {
-    throw std::runtime_error("Callback group has already been added to an executor.");
-  }
-
-  {
-    std::lock_guard lock{added_callback_groups_mutex_};
-    added_callback_groups.push_back(group_ptr);
-  }
-  trigger_callback_group_sync();
-
-  if (notify) {
-    // Interrupt waiting to handle new node
-    try {
-      interrupt_guard_condition_->trigger();
-    } catch (const rclcpp::exceptions::RCLError & ex) {
-      throw std::runtime_error(
-              std::string(
-                "Failed to trigger guard condition on callback group add: ") + ex.what() );
-    }
-  }
+  add_callback_group_async(group_ptr);
 }
 
 void
@@ -649,9 +1026,8 @@ EventsCBGExecutor::cancel()
 std::vector<rclcpp::CallbackGroup::WeakPtr>
 EventsCBGExecutor::get_all_callback_groups()
 {
-  if (!spinning) {
-    sync_callback_groups();
-  }
+  execute_management_events_if_not_spinning();
+
   std::lock_guard lock{callback_groups_mutex};
   std::vector<rclcpp::CallbackGroup::WeakPtr> ret;
   ret.reserve(callback_groups.size());
@@ -664,9 +1040,8 @@ EventsCBGExecutor::get_all_callback_groups()
 std::vector<rclcpp::CallbackGroup::WeakPtr>
 EventsCBGExecutor::get_manually_added_callback_groups()
 {
-  if (!spinning) {
-    sync_callback_groups();
-  }
+  execute_management_events_if_not_spinning();
+
   std::lock_guard lock{callback_groups_mutex};
   std::vector<rclcpp::CallbackGroup::WeakPtr> ret;
   ret.reserve(callback_groups.size());
@@ -681,9 +1056,8 @@ EventsCBGExecutor::get_manually_added_callback_groups()
 std::vector<rclcpp::CallbackGroup::WeakPtr>
 EventsCBGExecutor::get_automatically_added_callback_groups_from_nodes()
 {
-  if (!spinning) {
-    sync_callback_groups();
-  }
+  execute_management_events_if_not_spinning();
+
   std::lock_guard lock{callback_groups_mutex};
   std::vector<rclcpp::CallbackGroup::WeakPtr> ret;
   ret.reserve(callback_groups.size());
@@ -730,53 +1104,83 @@ const
 void
 EventsCBGExecutor::remove_callback_group(
   const rclcpp::CallbackGroup::SharedPtr & group_ptr,
-  bool notify)
+  bool /*notify*/)
 {
-  if (!group_ptr->get_associated_with_executor_atomic().load()) {
-    throw std::runtime_error("Callback group needs to be associated with an executor.");
+  remove_callback_group_async(group_ptr);
+}
+
+std::shared_future<void>
+EventsCBGExecutor::add_callback_group_async(const rclcpp::CallbackGroup::SharedPtr & group_ptr)
+{
+  if (group_ptr->get_associated_with_executor_atomic().exchange(true)) {
+    throw std::runtime_error(
+            "Callback group has already been added to an executor, or is still being removed.");
   }
-  bool found = false;
+
   {
     std::lock_guard lock{added_callback_groups_mutex_};
-    added_callback_groups.erase(
-      std::remove_if(
-        added_callback_groups.begin(), added_callback_groups.end(),
-        [&group_ptr, &found](const auto & weak_ptr) {
-          if (weak_ptr.expired()) {
-            return true;
-          }
-
-          if (rclcpp::detail::weak_ptr_refers_to(weak_ptr, group_ptr)) {
-            found = true;
-            return true;
-          }
-          return false;
-        }), added_callback_groups.end() );
+    added_callback_groups.push_back({group_ptr, AssociationState::Adding});
   }
 
-  if(!found) {
-    throw std::runtime_error("Callback group needs to be associated with this executor.");
-  }
+  std::shared_future<void> added = queue_add_callback_group_event(group_ptr);
 
-  // we need to unregister all callbacks
-  unregister_event_callbacks(group_ptr);
+  execute_management_events_if_not_spinning();
 
-  if (found) {
-    trigger_callback_group_sync();
-  }
+  return added;
+}
 
-  group_ptr->get_associated_with_executor_atomic().exchange(false);
+void
+EventsCBGExecutor::add_callback_group_blocking(const rclcpp::CallbackGroup::SharedPtr & group_ptr)
+{
+  const std::shared_future<void> added = add_callback_group_async(group_ptr);
 
-  if (notify) {
-    // Interrupt waiting to handle new node
-    try {
-      interrupt_guard_condition_->trigger();
-    } catch (const rclcpp::exceptions::RCLError & ex) {
-      throw std::runtime_error(
-              std::string(
-                "Failed to trigger guard condition on callback group add: ") + ex.what() );
+  // Don't rely on the spinning threads, as we may be called by the only one
+  execute_management_events();
+
+  added.get();
+}
+
+std::shared_future<void>
+EventsCBGExecutor::remove_callback_group_async(const rclcpp::CallbackGroup::SharedPtr & group_ptr)
+{
+  {
+    std::lock_guard lock{added_callback_groups_mutex_};
+
+    auto it = std::find_if(
+      added_callback_groups.begin(), added_callback_groups.end(),
+      [&group_ptr](const AddedCallbackGroup & added) {
+        return rclcpp::detail::weak_ptr_refers_to(added.callback_group, group_ptr);
+      });
+
+    if (it == added_callback_groups.end()) {
+      throw std::runtime_error("Callback group needs to be associated with this executor.");
     }
+
+    if (it->state != AssociationState::Added) {
+      throw std::runtime_error("Callback group is still being added or removed.");
+    }
+
+    it->state = AssociationState::Removing;
   }
+
+  std::shared_future<void> removed = queue_finalize_callback_group_event(group_ptr);
+
+  execute_management_events_if_not_spinning();
+
+  return removed;
+}
+
+void
+EventsCBGExecutor::remove_callback_group_blocking(
+  const rclcpp::CallbackGroup::SharedPtr & group_ptr)
+{
+  const std::shared_future<void> removed = remove_callback_group_async(group_ptr);
+
+  // Don't rely on the spinning threads, as we may be called by the only one. If a callback of the
+  // group is executing, the group is deleted by the spinning threads, after the callback returned.
+  execute_management_events();
+
+  removed.get();
 }
 
 void
@@ -784,20 +1188,7 @@ EventsCBGExecutor::add_node(
   const rclcpp::node_interfaces::NodeBaseInterface::SharedPtr & node_ptr,
   bool /*notify*/)
 {
-  // If the node already has an executor
-  std::atomic_bool & has_executor = node_ptr->get_associated_with_executor_atomic();
-  if (has_executor.exchange(true) ) {
-    throw std::runtime_error(
-            std::string("Node '") + node_ptr->get_fully_qualified_name() +
-            "' has already been added to an executor.");
-  }
-
-  {
-    std::lock_guard lock{added_nodes_mutex_};
-    added_nodes.push_back(node_ptr);
-  }
-
-  trigger_callback_group_sync();
+  add_node_async(node_ptr);
 }
 
 void
@@ -809,55 +1200,123 @@ EventsCBGExecutor::add_node(const std::shared_ptr<rclcpp::Node> & node_ptr, bool
 void
 EventsCBGExecutor::remove_node(
   const rclcpp::node_interfaces::NodeBaseInterface::SharedPtr & node_ptr,
-  bool notify)
+  bool /*notify*/)
 {
-  std::atomic_bool & has_executor = node_ptr->get_associated_with_executor_atomic();
-  if (!has_executor.exchange(false)) {
-    throw std::runtime_error(
-            std::string("Node '") + node_ptr->get_fully_qualified_name() +
-            "' needs to be associated with an executor.");
-  }
-
-  {
-    std::lock_guard lock{added_nodes_mutex_};
-    added_nodes.erase(
-      std::remove_if(
-        added_nodes.begin(), added_nodes.end(), [&node_ptr](const auto & weak_ptr) {
-          return rclcpp::detail::weak_ptr_refers_to(weak_ptr, node_ptr);
-        }), added_nodes.end());
-  }
-
-  node_ptr->for_each_callback_group(
-    [this](const rclcpp::CallbackGroup::SharedPtr & cbg)
-    {
-      unregister_event_callbacks(cbg);
-    }
-  );
-
-  node_ptr->get_shared_notify_guard_condition()->set_on_trigger_callback(
-      std::function<void(size_t)>());
-
-  trigger_callback_group_sync();
-
-  if (notify) {
-    scheduler->unblock_one_worker_thread();
-    // Interrupt waiting to handle new node
-    try {
-      interrupt_guard_condition_->trigger();
-    } catch (const rclcpp::exceptions::RCLError & ex) {
-      throw std::runtime_error(
-              std::string(
-                "Failed to trigger guard condition on callback group add: ") + ex.what() );
-    }
-  }
-
-  node_ptr->get_associated_with_executor_atomic().store(false);
+  remove_node_async(node_ptr);
 }
 
 void
 EventsCBGExecutor::remove_node(const std::shared_ptr<rclcpp::Node> & node_ptr, bool notify)
 {
   remove_node(node_ptr->get_node_base_interface(), notify);
+}
+
+std::shared_future<void>
+EventsCBGExecutor::add_node_async(
+  const rclcpp::node_interfaces::NodeBaseInterface::SharedPtr & node_ptr)
+{
+  if (node_ptr->get_associated_with_executor_atomic().exchange(true)) {
+    throw std::runtime_error(
+            std::string("Node '") + node_ptr->get_fully_qualified_name() +
+            "' has already been added to an executor, or is still being removed.");
+  }
+
+  {
+    std::lock_guard lock{added_nodes_mutex_};
+    added_nodes.push_back(
+      {node_ptr, node_ptr->get_shared_notify_guard_condition(), AssociationState::Adding,
+        std::make_shared<std::atomic_bool>(false)});
+  }
+
+  std::shared_future<void> added = queue_add_node_event(node_ptr);
+
+  execute_management_events_if_not_spinning();
+
+  return added;
+}
+
+std::shared_future<void>
+EventsCBGExecutor::add_node_async(const std::shared_ptr<rclcpp::Node> & node_ptr)
+{
+  return add_node_async(node_ptr->get_node_base_interface());
+}
+
+void
+EventsCBGExecutor::add_node_blocking(
+  const rclcpp::node_interfaces::NodeBaseInterface::SharedPtr & node_ptr)
+{
+  const std::shared_future<void> added = add_node_async(node_ptr);
+
+  // Don't rely on the spinning threads, as we may be called by the only one
+  execute_management_events();
+
+  added.get();
+}
+
+void
+EventsCBGExecutor::add_node_blocking(const std::shared_ptr<rclcpp::Node> & node_ptr)
+{
+  add_node_blocking(node_ptr->get_node_base_interface());
+}
+
+std::shared_future<void>
+EventsCBGExecutor::remove_node_async(
+  const rclcpp::node_interfaces::NodeBaseInterface::SharedPtr & node_ptr)
+{
+  {
+    std::lock_guard lock{added_nodes_mutex_};
+
+    auto it = std::find_if(
+      added_nodes.begin(), added_nodes.end(),
+      [&node_ptr](const NodeData & added) {
+        return rclcpp::detail::weak_ptr_refers_to(added.node, node_ptr);
+      });
+
+    if (it == added_nodes.end()) {
+      throw std::runtime_error(
+              std::string("Node '") + node_ptr->get_fully_qualified_name() +
+              "' needs to be associated with this executor.");
+    }
+
+    if (it->state != AssociationState::Added) {
+      throw std::runtime_error(
+              std::string("Node '") + node_ptr->get_fully_qualified_name() +
+              "' is still being added or removed.");
+    }
+
+    it->state = AssociationState::Removing;
+  }
+
+  std::shared_future<void> removed = queue_finalize_node_event(node_ptr);
+
+  execute_management_events_if_not_spinning();
+
+  return removed;
+}
+
+std::shared_future<void>
+EventsCBGExecutor::remove_node_async(const std::shared_ptr<rclcpp::Node> & node_ptr)
+{
+  return remove_node_async(node_ptr->get_node_base_interface());
+}
+
+void
+EventsCBGExecutor::remove_node_blocking(
+  const rclcpp::node_interfaces::NodeBaseInterface::SharedPtr & node_ptr)
+{
+  const std::shared_future<void> removed = remove_node_async(node_ptr);
+
+  // Don't rely on the spinning threads, as we may be called by the only one. Callback groups that
+  // are executing are deleted by the spinning threads, after their callbacks returned.
+  execute_management_events();
+
+  removed.get();
+}
+
+void
+EventsCBGExecutor::remove_node_blocking(const std::shared_ptr<rclcpp::Node> & node_ptr)
+{
+  remove_node_blocking(node_ptr->get_node_base_interface());
 }
 
 // add a callback group to the executor, not bound to any node

@@ -80,17 +80,6 @@ std::function<void(size_t,
             });
          };
 }
-std::function<void(size_t)> FirstInFirstOutCallbackGroupHandle::get_ready_callback_for_entity(
-  const CBGScheduler::CallbackEventType & entity)
-{
-  return [weak_ptr = entity, this](size_t nr_msg) {
-           add_ready_entity([&] () {
-               for (size_t i = 0; i < nr_msg; i++) {
-                 ready_entities.emplace_back(weak_ptr);
-               }
-            });
-         };
-}
 
 std::optional<CBGScheduler::ExecutableEntity> FirstInFirstOutCallbackGroupHandle::
 get_next_ready_entity()
@@ -107,12 +96,11 @@ get_next_ready_entity()
       continue;
     }
 
-    mark_as_executing();
-
     return CBGScheduler::ExecutableEntity{exec_fun, this};
   }
 
-  mark_as_skipped();
+  // nothing left, we need to be informed about the next entity
+  idle = true;
 
   return std::nullopt;
 }
@@ -135,12 +123,11 @@ get_next_ready_entity(GlobalEventIdProvider::MonotonicId max_id)
       continue;
     }
 
-    mark_as_executing();
-
     return CBGScheduler::ExecutableEntity{exec_fun, this};
   }
 
-  mark_as_skipped();
+  // nothing left, we need to be informed about the next entity
+  idle = true;
 
   return std::nullopt;
 }
@@ -158,21 +145,19 @@ CBGScheduler::ExecutableEntityWithInfo FirstInFirstOutScheduler::get_next_ready_
     FirstInFirstOutCallbackGroupHandle *ready_cbg =
       static_cast<FirstInFirstOutCallbackGroupHandle *>(ready_callback_groups.front());
     ready_callback_groups.pop_front();
-    ready_cbg->in_queue = false;
+    mark_as_dequeued(ready_cbg);
 
     std::optional<FirstInFirstOutScheduler::ExecutableEntity> ret =
       ready_cbg->get_next_ready_entity();
 
-    if (ready_cbg->get_type() == CallbackGroupType::Reentrant) {
-      std::lock_guard lock(ready_cbg->get_ready_mutex());
-
-      if (ready_cbg->has_ready_entities()) {
-        ready_callback_groups.push_back(ready_cbg);
-        ready_cbg->in_queue = true;
-      }
-    }
-
     if(ret) {
+      mark_as_executing(ready_cbg);
+
+      if (ready_cbg->get_type() == CallbackGroupType::Reentrant) {
+        // further entities can be executed in parallel
+        enqueue_if_executable(ready_cbg);
+      }
+
       return CBGScheduler::ExecutableEntityWithInfo{.entity = std::move(ret),
         .moreEntitiesReady = !ready_callback_groups.empty()};
     }
@@ -195,15 +180,12 @@ CBGScheduler::ExecutableEntityWithInfo FirstInFirstOutScheduler::get_next_ready_
       ready_cbg->get_next_ready_entity(max_id);
     if(ret) {
       ready_callback_groups.erase(it);
-      ready_cbg->in_queue = false;
+      mark_as_dequeued(ready_cbg);
+      mark_as_executing(ready_cbg);
 
       if (ready_cbg->get_type() == CallbackGroupType::Reentrant) {
-        std::lock_guard lock(ready_cbg->get_ready_mutex());
-
-        if (ready_cbg->has_ready_entities()) {
-          ready_callback_groups.push_back(ready_cbg);
-          ready_cbg->in_queue = true;
-        }
+        // further entities can be executed in parallel
+        enqueue_if_executable(ready_cbg);
       }
       return CBGScheduler::ExecutableEntityWithInfo{
         .entity = std::move(ret), .moreEntitiesReady = !ready_callback_groups.empty()};

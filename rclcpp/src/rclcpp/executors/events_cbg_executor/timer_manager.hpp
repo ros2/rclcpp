@@ -316,6 +316,17 @@ public:
     }
   }
 
+  /**
+   * Blocks until all ready callbacks that were already taken by the timer thread returned.
+   *
+   * Must not be called from a ready callback, or while holding a lock that is
+   * needed by one.
+   */
+  void wait_for_pending_callbacks()
+  {
+    std::scoped_lock l(dispatch_mutex);
+  }
+
 private:
   /**
    * Called by rcl after it moved next_call_time of a ROS time timer. Runs
@@ -371,7 +382,8 @@ private:
    */
   bool remove_if_dropped(const TimerData * timer_data)
   {
-    if (timer_data->rcl_ref.use_count() == 1) {
+    // The rcl handle may outlive the timer, if somebody else holds a reference to it
+    if (timer_data->rcl_ref.use_count() == 1 || timer_data->timer_ref.expired()) {
       // clear on reset callback
       if(rcl_timer_set_on_reset_callback(timer_data->rcl_ref.get(), nullptr,
           nullptr) != RCL_RET_OK)
@@ -503,29 +515,34 @@ private:
   {
     while (running && rclcpp::ok()) {
       std::chrono::nanoseconds next_wakeup_time{};
-      std::vector<std::function<void()>> ready_timer_callbacks;
       rclcpp::Clock::SharedPtr used_clock;
       {
-        std::scoped_lock l(mutex);
-        if (rekey_pending_any.exchange(false)) {
-          rekey_pending_timers();
-        }
-        ready_timer_callbacks = get_ready_timer_callbacks();
+        // Held until all copied callbacks were called, see wait_for_pending_callbacks
+        std::scoped_lock dispatch_lock(dispatch_mutex);
 
-        if(running_timers.empty()) {
-          used_clock_for_timers.reset();
-        } else {
-          used_clock_for_timers = running_timers.begin()->second->clock;
-          next_wakeup_time = running_timers.begin()->first;
-          used_clock = used_clock_for_timers;
-        }
-      }
+        std::vector<std::function<void()>> ready_timer_callbacks;
+        {
+          std::scoped_lock l(mutex);
+          if (rekey_pending_any.exchange(false)) {
+            rekey_pending_timers();
+          }
+          ready_timer_callbacks = get_ready_timer_callbacks();
 
-      for(const std::function<void()> & timer_ready_fun : ready_timer_callbacks) {
-        // inform the timer that it is ready. We need to do this out of the scope
-        // of the mutex, to avoid a deadlock, as the timer_ready function will need
-        // to acquire the callback group mutex
-        timer_ready_fun();
+          if(running_timers.empty()) {
+            used_clock_for_timers.reset();
+          } else {
+            used_clock_for_timers = running_timers.begin()->second->clock;
+            next_wakeup_time = running_timers.begin()->first;
+            used_clock = used_clock_for_timers;
+          }
+        }
+
+        for(const std::function<void()> & timer_ready_fun : ready_timer_callbacks) {
+          // inform the timer that it is ready. We need to do this out of the scope
+          // of the mutex, to avoid a deadlock, as the timer_ready function will need
+          // to acquire the callback group mutex
+          timer_ready_fun();
+        }
       }
 
       if(used_clock) {
@@ -558,6 +575,10 @@ private:
 
   ClockConditionalVariable clock_waiter;
   bool wake_up = false;
+
+  // Held by the timer thread while it collects and calls ready callbacks.
+  // Must be acquired before mutex.
+  std::mutex dispatch_mutex;
 
   std::mutex mutex;
 
@@ -603,6 +624,17 @@ public:
   {
     for (TimerQueue & q : timer_queues) {
       q.add_timer(timer, timer_ready_callback);
+    }
+  }
+
+  /**
+   * Blocks until all ready callbacks that were already taken by the timer threads returned.
+   * See TimerQueue::wait_for_pending_callbacks
+   */
+  void wait_for_pending_callbacks()
+  {
+    for (TimerQueue & q : timer_queues) {
+      q.wait_for_pending_callbacks();
     }
   }
 

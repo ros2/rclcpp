@@ -41,8 +41,8 @@ struct ReadyEntity
   };
 
   std::variant<rclcpp::SubscriptionBase::WeakPtr, ReadyTimerWithExecutedCallback,
-    rclcpp::ServiceBase::WeakPtr, rclcpp::ClientBase::WeakPtr, CBGScheduler::WaitableWithEventType,
-    CBGScheduler::CallbackEventType> entity;
+    rclcpp::ServiceBase::WeakPtr, rclcpp::ClientBase::WeakPtr, CBGScheduler::WaitableWithEventType>
+  entity;
 
   explicit ReadyEntity(const rclcpp::SubscriptionBase::WeakPtr ptr)
   : entity(ptr), id(GlobalEventIdProvider::get_next_id()) {}
@@ -53,8 +53,6 @@ struct ReadyEntity
   explicit ReadyEntity(const rclcpp::ClientBase::WeakPtr ptr)
   : entity(ptr), id(GlobalEventIdProvider::get_next_id()) {}
   explicit ReadyEntity(const CBGScheduler::WaitableWithEventType & ev)
-  : entity(ev), id(GlobalEventIdProvider::get_next_id()) {}
-  explicit ReadyEntity(const CBGScheduler::CallbackEventType & ev)
   : entity(ev), id(GlobalEventIdProvider::get_next_id()) {}
 
   std::function<void()> get_execute_function() const
@@ -115,8 +113,6 @@ struct ReadyEntity
                           auto data = shr_ptr->take_data_by_entity_id(event_type);
                           shr_ptr->execute(data);
                         };
-               } else if constexpr (std::is_same_v<T, CBGScheduler::CallbackEventType>) {
-                 return entity.callback;
                }
         }, entity);
   }
