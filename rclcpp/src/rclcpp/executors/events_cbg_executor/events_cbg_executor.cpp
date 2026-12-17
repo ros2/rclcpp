@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "rcpputils/scope_exit.hpp"
+#include "rclcpp/detail/weak_ptr_refers_to.hpp"
 #include "rclcpp/exceptions/exceptions.hpp"
 #include "rclcpp/logging.hpp"
 #include "rclcpp/node.hpp"
@@ -508,7 +509,9 @@ bool EventsCBGExecutor::collect_and_execute_ready_events(
   }
 
   const auto start = std::chrono::steady_clock::now();
-  const auto end_time = start + max_duration;
+  // a max_duration of 0 means that there is no time limit
+  const auto end_time = max_duration == std::chrono::nanoseconds::zero() ?
+    std::chrono::steady_clock::time_point::max() : start + max_duration;
   auto cur_time = start;
 
   bool had_work = false;
@@ -522,7 +525,13 @@ bool EventsCBGExecutor::collect_and_execute_ready_events(
 
     had_work = true;
 
-    if (!recollect_if_no_work_available) {
+    // If entities were added, the collected work contained the request to resync
+    // the callback groups, and not yet the events of the new entities. In this
+    // case we need to resync and collect once more, even if we shall only collect
+    // once. Otherwise the new entities would not be served before the next call.
+    if (!recollect_if_no_work_available &&
+      !needs_callback_group_resync.load(std::memory_order_acquire))
+    {
       // we are done
       return had_work;
     }
@@ -733,12 +742,11 @@ EventsCBGExecutor::remove_callback_group(
       std::remove_if(
         added_callback_groups.begin(), added_callback_groups.end(),
         [&group_ptr, &found](const auto & weak_ptr) {
-          auto shr_ptr = weak_ptr.lock();
-          if (!shr_ptr) {
+          if (weak_ptr.expired()) {
             return true;
           }
 
-          if (group_ptr == shr_ptr) {
+          if (rclcpp::detail::weak_ptr_refers_to(weak_ptr, group_ptr)) {
             found = true;
             return true;
           }
@@ -815,8 +823,7 @@ EventsCBGExecutor::remove_node(
     added_nodes.erase(
       std::remove_if(
         added_nodes.begin(), added_nodes.end(), [&node_ptr](const auto & weak_ptr) {
-          const auto shr_ptr = weak_ptr.lock();
-          return shr_ptr && shr_ptr == node_ptr;
+          return rclcpp::detail::weak_ptr_refers_to(weak_ptr, node_ptr);
         }), added_nodes.end());
   }
 

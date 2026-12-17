@@ -151,7 +151,7 @@ TEST_F(TestTransitionWrapper, exceptions) {
       std::runtime_error);
   }
   {
-    auto mock = mocking_utils::patch_and_return(
+    auto mock = mocking_utils::inject_on_return(
       "lib:rclcpp_lifecycle", rcl_lifecycle_transition_fini, RCL_RET_ERROR);
     auto transition1 = std::make_shared<TransitionDerived>(1, "one");
     EXPECT_NO_THROW(transition1->expose_reset());

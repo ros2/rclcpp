@@ -152,6 +152,11 @@ struct RegisteredEntityCache
       gc_ref.guard_condition->set_on_trigger_callback(nullptr);
     }
 
+    // The cache entries run their remove callbacks when destroyed, and those use timer_manager.
+    // Run them here: the member destructors would run them after timer_manager, which is
+    // declared later, has already been destroyed.
+    clear_caches();
+
     auto cbg_shr_ptr = callback_group_weak_ptr.lock();
     if(!cbg_shr_ptr) {
       return;

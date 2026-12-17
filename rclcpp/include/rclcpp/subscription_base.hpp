@@ -198,9 +198,10 @@ public:
   /**
    * For now, if data is taken (written) into the message_out and
    * message_info_out then true will be returned.
-   * Unlike Subscription::take(), taking data serialized is not possible via
-   * intra-process for the time being, so it will not need to de-duplicate
-   * data in any case.
+   * Taking data serialized is not possible via intra-process: messages from
+   * intra-process publishers are delivered by the intra-process waitable
+   * instead, so the copy received through the middleware is dropped and false
+   * is returned, as in take_type_erased().
    *
    * \param[out] message_out The serialized message data structure used to
    *   store the taken message.

@@ -134,18 +134,29 @@ Duration::operator>(const rclcpp::Duration & rhs) const
   return rcl_duration_.nanoseconds > rhs.rcl_duration_.nanoseconds;
 }
 
+namespace
+{
+
+uint64_t
+safe_abs_int64(int64_t val)
+{
+  return val < 0 ? (static_cast<uint64_t>(-(val + 1)) + 1u) : static_cast<uint64_t>(val);
+}
+
+}  // namespace
+
 void
 bounds_check_duration_sum(int64_t lhsns, int64_t rhsns, uint64_t max)
 {
-  auto abs_lhs = static_cast<uint64_t>(std::abs(lhsns));
-  auto abs_rhs = static_cast<uint64_t>(std::abs(rhsns));
+  auto abs_lhs = safe_abs_int64(lhsns);
+  auto abs_rhs = safe_abs_int64(rhsns);
 
   if (lhsns > 0 && rhsns > 0) {
-    if (abs_lhs + abs_rhs > max) {
+    if (abs_lhs > max || abs_rhs > max - abs_lhs) {
       throw std::overflow_error("addition leads to int64_t overflow");
     }
   } else if (lhsns < 0 && rhsns < 0) {
-    if (abs_lhs + abs_rhs > max) {
+    if (abs_lhs > max || abs_rhs > max - abs_lhs) {
       throw std::underflow_error("addition leads to int64_t underflow");
     }
   }
@@ -172,15 +183,15 @@ Duration::operator+=(const rclcpp::Duration & rhs)
 void
 bounds_check_duration_difference(int64_t lhsns, int64_t rhsns, uint64_t max)
 {
-  auto abs_lhs = static_cast<uint64_t>(std::abs(lhsns));
-  auto abs_rhs = static_cast<uint64_t>(std::abs(rhsns));
+  auto abs_lhs = safe_abs_int64(lhsns);
+  auto abs_rhs = safe_abs_int64(rhsns);
 
-  if (lhsns > 0 && rhsns < 0) {
-    if (abs_lhs + abs_rhs > max) {
+  if (lhsns >= 0 && rhsns < 0) {
+    if (abs_lhs > max || abs_rhs > max - abs_lhs) {
       throw std::overflow_error("duration subtraction leads to int64_t overflow");
     }
   } else if (lhsns < 0 && rhsns > 0) {
-    if (abs_lhs + abs_rhs > max) {
+    if (abs_lhs > max || abs_rhs > max - abs_lhs) {
       throw std::underflow_error("duration subtraction leads to int64_t underflow");
     }
   }
@@ -208,7 +219,7 @@ Duration::operator-=(const rclcpp::Duration & rhs)
 void
 bounds_check_duration_scale(int64_t dns, double scale, uint64_t max)
 {
-  auto abs_dns = static_cast<uint64_t>(std::abs(dns));
+  auto abs_dns = safe_abs_int64(dns);
   auto abs_scale = std::abs(scale);
   if (abs_scale > 1.0 && abs_dns >
     static_cast<uint64_t>(static_cast<long double>(max) / static_cast<long double>(abs_scale)))
@@ -218,6 +229,8 @@ bounds_check_duration_scale(int64_t dns, double scale, uint64_t max)
     } else {
       throw std::underflow_error("duration scaling leads to int64_t underflow");
     }
+  } else if (abs_scale == 1.0 && abs_dns > max && scale < 0) {
+    throw std::overflow_error("duration scaling leads to int64_t overflow");
   }
 }
 

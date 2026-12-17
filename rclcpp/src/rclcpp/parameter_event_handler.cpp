@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "rclcpp/parameter_event_handler.hpp"
+#include "rclcpp/detail/weak_ptr_refers_to.hpp"
 #include "rcpputils/join.hpp"
 
 namespace rclcpp
@@ -45,8 +46,8 @@ ParameterEventHandler::remove_parameter_event_callback(
   auto it = std::find_if(
     callbacks_->event_callbacks_.begin(),
     callbacks_->event_callbacks_.end(),
-    [callback_handle](const auto & weak_handle) {
-      return callback_handle.get() == weak_handle.lock().get();
+    [&callback_handle](const auto & weak_handle) {
+      return rclcpp::detail::weak_ptr_refers_to(weak_handle, callback_handle);
     });
   if (it != callbacks_->event_callbacks_.end()) {
     callbacks_->event_callbacks_.erase(it);
@@ -126,8 +127,8 @@ ParameterEventHandler::remove_parameter_callback(
   auto it = std::find_if(
     container.begin(),
     container.end(),
-    [handle](const auto & weak_handle) {
-      return handle == weak_handle.lock().get();
+    [&callback_handle](const auto & weak_handle) {
+      return rclcpp::detail::weak_ptr_refers_to(weak_handle, callback_handle);
     });
   if (it != container.end()) {
     container.erase(it);

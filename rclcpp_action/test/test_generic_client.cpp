@@ -233,7 +233,7 @@ protected:
     // to be executed.
     {
       auto subscription = client_node->create_subscription<test_msgs::msg::Empty>(
-        "test_topic", 10, [](const test_msgs::msg::Empty::SharedPtr) {});
+        "test_topic", 10, [](const test_msgs::msg::Empty::ConstSharedPtr) {});
       subscription_content_filter_supported_ = subscription->is_cft_supported();
     }
   }
@@ -450,6 +450,7 @@ TEST_F(TestGenericClient, is_ready) {
       "lib:rclcpp_action", rcl_action_client_wait_set_get_entities_ready, RCL_RET_ERROR);
     EXPECT_THROW(action_generic_client->is_ready(wait_set), rclcpp::exceptions::RCLError);
   }
+  EXPECT_EQ(RCL_RET_OK, rcl_wait_set_fini(&wait_set));
   client_node.reset();  // Drop node before action client
 }
 

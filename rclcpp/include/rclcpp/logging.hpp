@@ -205,13 +205,15 @@
 #define RCLCPP_LOG_STREAM_EXPRESSION(severity, logger, expression, stream_arg) \
   do { \
     RCLCPP_STATIC_ASSERT_LOGGER(logger); \
-    std::stringstream rclcpp_stream_ss_; \
-    rclcpp_stream_ss_ << stream_arg; \
     RCUTILS_LOG_EXPRESSION_NAMED( \
       severity, \
       expression, \
       (logger).get_name(), \
-      "%s", rclcpp_stream_ss_.str().c_str()); \
+      "%s", ([&]() { \
+        std::stringstream rclcpp_stream_ss_; \
+        rclcpp_stream_ss_ << stream_arg; \
+        return rclcpp_stream_ss_.str(); \
+      }()).c_str()); \
   } while (0)
 
 /**
@@ -558,7 +560,7 @@
  * \copydoc RCLCPP_LOG_STREAM_FUNCTION
  */
 #define RCLCPP_DEBUG_STREAM_FUNCTION(logger, function, stream_arg) \
-  RCLCPP_LOG_STREAM_FUNCTION(RCUTILS_LOG_SEVERITY_DEBUG, logger, function, stream_args)
+  RCLCPP_LOG_STREAM_FUNCTION(RCUTILS_LOG_SEVERITY_DEBUG, logger, function, stream_arg)
 
 /**
  * \def RCLCPP_DEBUG_STREAM_SKIPFIRST
@@ -756,7 +758,7 @@
  * \copydoc RCLCPP_LOG_STREAM_FUNCTION
  */
 #define RCLCPP_INFO_STREAM_FUNCTION(logger, function, stream_arg) \
-  RCLCPP_LOG_STREAM_FUNCTION(RCUTILS_LOG_SEVERITY_INFO, logger, function, stream_args)
+  RCLCPP_LOG_STREAM_FUNCTION(RCUTILS_LOG_SEVERITY_INFO, logger, function, stream_arg)
 
 /**
  * \def RCLCPP_INFO_STREAM_SKIPFIRST
@@ -952,7 +954,7 @@
  * \copydoc RCLCPP_LOG_STREAM_FUNCTION
  */
 #define RCLCPP_WARN_STREAM_FUNCTION(logger, function, stream_arg) \
-  RCLCPP_LOG_STREAM_FUNCTION(RCUTILS_LOG_SEVERITY_WARN, logger, function, stream_args)
+  RCLCPP_LOG_STREAM_FUNCTION(RCUTILS_LOG_SEVERITY_WARN, logger, function, stream_arg)
 
 /**
  * \def RCLCPP_WARN_STREAM_SKIPFIRST
@@ -1148,7 +1150,7 @@
  * \copydoc RCLCPP_LOG_STREAM_FUNCTION
  */
 #define RCLCPP_ERROR_STREAM_FUNCTION(logger, function, stream_arg) \
-  RCLCPP_LOG_STREAM_FUNCTION(RCUTILS_LOG_SEVERITY_ERROR, logger, function, stream_args)
+  RCLCPP_LOG_STREAM_FUNCTION(RCUTILS_LOG_SEVERITY_ERROR, logger, function, stream_arg)
 
 /**
  * \def RCLCPP_ERROR_STREAM_SKIPFIRST
@@ -1346,7 +1348,7 @@
  * \copydoc RCLCPP_LOG_STREAM_FUNCTION
  */
 #define RCLCPP_FATAL_STREAM_FUNCTION(logger, function, stream_arg) \
-  RCLCPP_LOG_STREAM_FUNCTION(RCUTILS_LOG_SEVERITY_FATAL, logger, function, stream_args)
+  RCLCPP_LOG_STREAM_FUNCTION(RCUTILS_LOG_SEVERITY_FATAL, logger, function, stream_arg)
 
 /**
  * \def RCLCPP_FATAL_STREAM_SKIPFIRST

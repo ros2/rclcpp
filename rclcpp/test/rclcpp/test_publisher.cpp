@@ -582,14 +582,14 @@ TEST_F(TestPublisher, get_network_flow_endpoints_errors) {
   {
     auto mock = mocking_utils::patch_and_return(
       "lib:rclcpp", rcl_publisher_get_network_flow_endpoints, RCL_RET_ERROR);
-    auto mock_network_flow_endpoint_array_fini = mocking_utils::patch_and_return(
+    auto mock_network_flow_endpoint_array_fini = mocking_utils::inject_on_return(
       "lib:rclcpp", rcl_network_flow_endpoint_array_fini, RCL_RET_ERROR);
     EXPECT_THROW(
       publisher->get_network_flow_endpoints(),
       rclcpp::exceptions::RCLError);
   }
   {
-    auto mock_network_flow_endpoint_array_fini = mocking_utils::patch_and_return(
+    auto mock_network_flow_endpoint_array_fini = mocking_utils::inject_on_return(
       "lib:rclcpp", rcl_network_flow_endpoint_array_fini, RCL_RET_ERROR);
     EXPECT_THROW(
       publisher->get_network_flow_endpoints(),

@@ -221,7 +221,7 @@ TEST_F(TestGenericService, construction_and_destruction_rcl_errors) {
   }
   {
     // reset() is required for this one
-    auto mock = mocking_utils::patch_and_return("lib:rclcpp", rcl_service_fini, RCL_RET_ERROR);
+    auto mock = mocking_utils::inject_on_return("lib:rclcpp", rcl_service_fini, RCL_RET_ERROR);
     EXPECT_NO_THROW(
       node->create_generic_service("service", "test_msgs/srv/Empty", callback).reset());
   }

@@ -288,6 +288,12 @@ protected:
   void
   publish_status();
 
+  /// Return true if the action server already tracks a goal with this UUID.
+  /// \internal
+  RCLCPP_ACTION_PUBLIC
+  bool
+  goal_exists(const GoalUUID & uuid);
+
   /// \internal
   RCLCPP_ACTION_PUBLIC
   void
@@ -453,12 +459,22 @@ protected:
   std::pair<GoalResponse, std::shared_ptr<void>>
   call_handle_goal_callback(GoalUUID & uuid, std::shared_ptr<void> message) override
   {
+    auto ros_response = std::make_shared<typename ActionT::Impl::SendGoalService::Response>();
+    if (goal_exists(uuid)) {
+      // A goal with this ID is already known (active, or finished and not yet expired).
+      // Reject it without calling the user, since it cannot be accepted again.
+      RCLCPP_WARN(
+        rclcpp::get_logger("rclcpp_action"),
+        "Rejecting goal request with duplicate goal ID %s", to_string(uuid).c_str());
+      ros_response->accepted = false;
+      return std::make_pair(GoalResponse::REJECT, ros_response);
+    }
+
     auto request = std::static_pointer_cast<
       typename ActionT::Impl::SendGoalService::Request>(message);
     auto goal = std::shared_ptr<typename ActionT::Goal>(request, &request->goal);
     GoalResponse user_response = handle_goal_(uuid, goal);
 
-    auto ros_response = std::make_shared<typename ActionT::Impl::SendGoalService::Response>();
     ros_response->accepted = GoalResponse::ACCEPT_AND_EXECUTE == user_response ||
       GoalResponse::ACCEPT_AND_DEFER == user_response;
     return std::make_pair(user_response, ros_response);
