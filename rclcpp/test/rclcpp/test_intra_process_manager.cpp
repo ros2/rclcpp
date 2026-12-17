@@ -602,11 +602,13 @@ TEST(TestIntraProcessManager, releases_matched_publisher_outside_the_lock) {
   publisher_id = ipm.add_publisher(publisher);
   const auto gid = publisher->get_gid();
 
-  // Drop the external owner immediately after matching acquires its reference.
+  // If matching acquires a reference, drop the external owner immediately afterwards, so
+  // that matching has to destroy the publisher.
   PublisherWeakPtr::after_lock = [&] {publisher.reset();};
   EXPECT_TRUE(ipm.matches_any_publishers(&gid));
   PublisherWeakPtr::after_lock = nullptr;
-  EXPECT_EQ(nullptr, publisher);
+  // Matching must not acquire a reference, therefore the external owner was not dropped.
+  EXPECT_NE(nullptr, publisher);
   publisher.reset();
   removal.get();
 

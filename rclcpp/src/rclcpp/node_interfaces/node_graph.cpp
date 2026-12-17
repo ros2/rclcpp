@@ -24,6 +24,7 @@
 
 #include "rcl/graph.h"
 #include "rcl/remap.h"
+#include "rclcpp/detail/weak_ptr_refers_to.hpp"
 #include "rclcpp/event.hpp"
 #include "rclcpp/exceptions.hpp"
 #include "rclcpp/expand_topic_or_service_name.hpp"
@@ -617,7 +618,7 @@ NodeGraph::wait_for_graph_change(
     std::lock_guard<std::mutex> graph_changed_lock(graph_mutex_);
     bool event_in_graph_events = false;
     for (const auto & event_wptr : graph_events_) {
-      if (event == event_wptr.lock()) {
+      if (rclcpp::detail::weak_ptr_refers_to(event_wptr, event)) {
         event_in_graph_events = true;
         break;
       }

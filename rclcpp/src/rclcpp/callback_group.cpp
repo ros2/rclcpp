@@ -20,6 +20,7 @@
 
 #include "rclcpp/callback_group.hpp"
 #include "rclcpp/client.hpp"
+#include "rclcpp/detail/weak_ptr_refers_to.hpp"
 #include "rclcpp/service.hpp"
 #include "rclcpp/subscription_base.hpp"
 #include "rclcpp/timer.hpp"
@@ -218,8 +219,7 @@ CallbackGroup::remove_waitable(const rclcpp::Waitable::SharedPtr & waitable_ptr)
 {
   std::lock_guard<std::mutex> lock(mutex_);
   for (auto iter = waitable_ptrs_.begin(); iter != waitable_ptrs_.end(); ++iter) {
-    const auto shared_ptr = iter->lock();
-    if (shared_ptr.get() == waitable_ptr.get()) {
+    if (rclcpp::detail::weak_ptr_refers_to(*iter, waitable_ptr)) {
       waitable_ptrs_.erase(iter);
       break;
     }

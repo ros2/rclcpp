@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "rclcpp/client.hpp"
+#include "rclcpp/detail/weak_ptr_refers_to.hpp"
 #include "rclcpp/guard_condition.hpp"
 #include "rclcpp/macros.hpp"
 #include "rclcpp/service.hpp"
@@ -246,10 +247,61 @@ public:
       [&entity](const auto & inner) {return &entity == inner.lock().get();});
   }
 
+  template<class EntityT>
+  static
+  bool
+  storage_entry_refers_to(
+    const std::weak_ptr<EntityT> & entry, const std::shared_ptr<EntityT> & entity)
+  {
+    return rclcpp::detail::weak_ptr_refers_to(entry, entity);
+  }
+
+  static
+  bool
+  storage_entry_refers_to(
+    const WeakSubscriptionEntry & entry,
+    const std::shared_ptr<rclcpp::SubscriptionBase> & entity)
+  {
+    return rclcpp::detail::weak_ptr_refers_to(entry.subscription, entity);
+  }
+
+  static
+  bool
+  storage_entry_refers_to(
+    const WeakWaitableEntry & entry, const std::shared_ptr<rclcpp::Waitable> & entity)
+  {
+    return rclcpp::detail::weak_ptr_refers_to(entry.waitable, entity);
+  }
+
+  // Overloads for shared_ptr, which don't need to lock every entry.
+  template<class EntityT, class SequenceOfEntitiesT>
+  static
+  bool
+  storage_has_entity(
+    const std::shared_ptr<EntityT> & entity, const SequenceOfEntitiesT & entities)
+  {
+    return std::any_of(
+      entities.cbegin(),
+      entities.cend(),
+      [&entity](const auto & inner) {return storage_entry_refers_to(inner, entity);});
+  }
+
+  template<class EntityT, class SequenceOfEntitiesT>
+  static
+  auto
+  storage_find_entity(
+    const std::shared_ptr<EntityT> & entity, const SequenceOfEntitiesT & entities)
+  {
+    return std::find_if(
+      entities.cbegin(),
+      entities.cend(),
+      [&entity](const auto & inner) {return storage_entry_refers_to(inner, entity);});
+  }
+
   void
   storage_add_subscription(std::shared_ptr<rclcpp::SubscriptionBase> && subscription)
   {
-    if (this->storage_has_entity(*subscription, subscriptions_)) {
+    if (this->storage_has_entity(subscription, subscriptions_)) {
       throw std::runtime_error("subscription already in wait set");
     }
     WeakSubscriptionEntry weak_entry{std::move(subscription), {}};
@@ -260,7 +312,7 @@ public:
   void
   storage_remove_subscription(std::shared_ptr<rclcpp::SubscriptionBase> && subscription)
   {
-    auto it = this->storage_find_entity(*subscription, subscriptions_);
+    auto it = this->storage_find_entity(subscription, subscriptions_);
     if (subscriptions_.cend() == it) {
       throw std::runtime_error("subscription not in wait set");
     }
@@ -271,7 +323,7 @@ public:
   void
   storage_add_guard_condition(std::shared_ptr<rclcpp::GuardCondition> && guard_condition)
   {
-    if (this->storage_has_entity(*guard_condition, guard_conditions_)) {
+    if (this->storage_has_entity(guard_condition, guard_conditions_)) {
       throw std::runtime_error("guard_condition already in wait set");
     }
     guard_conditions_.push_back(std::move(guard_condition));
@@ -281,7 +333,7 @@ public:
   void
   storage_remove_guard_condition(std::shared_ptr<rclcpp::GuardCondition> && guard_condition)
   {
-    auto it = this->storage_find_entity(*guard_condition, guard_conditions_);
+    auto it = this->storage_find_entity(guard_condition, guard_conditions_);
     if (guard_conditions_.cend() == it) {
       throw std::runtime_error("guard_condition not in wait set");
     }
@@ -292,7 +344,7 @@ public:
   void
   storage_add_timer(std::shared_ptr<rclcpp::TimerBase> && timer)
   {
-    if (this->storage_has_entity(*timer, timers_)) {
+    if (this->storage_has_entity(timer, timers_)) {
       throw std::runtime_error("timer already in wait set");
     }
     timers_.push_back(std::move(timer));
@@ -302,7 +354,7 @@ public:
   void
   storage_remove_timer(std::shared_ptr<rclcpp::TimerBase> && timer)
   {
-    auto it = this->storage_find_entity(*timer, timers_);
+    auto it = this->storage_find_entity(timer, timers_);
     if (timers_.cend() == it) {
       throw std::runtime_error("timer not in wait set");
     }
@@ -313,7 +365,7 @@ public:
   void
   storage_add_client(std::shared_ptr<rclcpp::ClientBase> && client)
   {
-    if (this->storage_has_entity(*client, clients_)) {
+    if (this->storage_has_entity(client, clients_)) {
       throw std::runtime_error("client already in wait set");
     }
     clients_.push_back(std::move(client));
@@ -323,7 +375,7 @@ public:
   void
   storage_remove_client(std::shared_ptr<rclcpp::ClientBase> && client)
   {
-    auto it = this->storage_find_entity(*client, clients_);
+    auto it = this->storage_find_entity(client, clients_);
     if (clients_.cend() == it) {
       throw std::runtime_error("client not in wait set");
     }
@@ -334,7 +386,7 @@ public:
   void
   storage_add_service(std::shared_ptr<rclcpp::ServiceBase> && service)
   {
-    if (this->storage_has_entity(*service, services_)) {
+    if (this->storage_has_entity(service, services_)) {
       throw std::runtime_error("service already in wait set");
     }
     services_.push_back(std::move(service));
@@ -344,7 +396,7 @@ public:
   void
   storage_remove_service(std::shared_ptr<rclcpp::ServiceBase> && service)
   {
-    auto it = this->storage_find_entity(*service, services_);
+    auto it = this->storage_find_entity(service, services_);
     if (services_.cend() == it) {
       throw std::runtime_error("service not in wait set");
     }
@@ -357,7 +409,7 @@ public:
     std::shared_ptr<rclcpp::Waitable> && waitable,
     std::shared_ptr<void> && associated_entity)
   {
-    if (this->storage_has_entity(*waitable, waitables_)) {
+    if (this->storage_has_entity(waitable, waitables_)) {
       throw std::runtime_error("waitable already in wait set");
     }
     WeakWaitableEntry weak_entry(std::move(waitable), std::move(associated_entity));
@@ -368,7 +420,7 @@ public:
   void
   storage_remove_waitable(std::shared_ptr<rclcpp::Waitable> && waitable)
   {
-    auto it = this->storage_find_entity(*waitable, waitables_);
+    auto it = this->storage_find_entity(waitable, waitables_);
     if (waitables_.cend() == it) {
       throw std::runtime_error("waitable not in wait set");
     }

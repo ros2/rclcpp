@@ -191,7 +191,7 @@ GenericClient::async_send_goal(
     std::lock_guard<std::recursive_mutex> guard(goal_handles_mutex_);
     auto goal_handle_it = goal_handles_.begin();
     while (goal_handle_it != goal_handles_.end()) {
-      if (!goal_handle_it->second.lock()) {
+      if (goal_handle_it->second.expired()) {
         RCLCPP_DEBUG(
           this->get_logger(),
           "Dropping weak reference to goal handle during send_goal()");
