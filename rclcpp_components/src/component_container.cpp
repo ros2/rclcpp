@@ -59,6 +59,7 @@ struct ParsedArgs
   bool help = false;
   bool invalid = false;
   std::string error_message;
+  std::vector<std::string> unknown;
 };
 
 inline ParsedArgs
@@ -87,6 +88,8 @@ parse_args(const std::vector<std::string> & args)
         return parsed;
       }
       parsed.executor_type = option.value();
+    } else {
+      parsed.unknown.push_back(arg);
     }
   }
 
@@ -121,9 +124,9 @@ print_usage()
     "          if multi-threaded: omitting thread_num means"
     " the executor will run with max available on system\n"
     "Examples: component_container --executor-type single-threaded\n"
-    "          component_container --executor-type multi-threaded --ros_args -p thread_num:=4\n"
+    "          component_container --executor-type multi-threaded --ros-args -p thread_num:=4\n"
     "          component_container --executor-type events-cbg "
-    "--isolated --ros_args -p thread_num:=1");
+    "--isolated --ros-args -p thread_num:=1");
 }
 
 int main(int argc, char * argv[])
@@ -136,6 +139,11 @@ int main(int argc, char * argv[])
   if (args.help) {
     print_usage();
     return 0;
+  }
+
+  for (const auto & arg : args.unknown) {
+    RCUTILS_LOG_WARN_NAMED(
+      "component_container", "Ignoring unknown argument '%s' (see --help)", arg.c_str());
   }
 
   if (args.invalid) {

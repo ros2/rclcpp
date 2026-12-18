@@ -56,6 +56,8 @@ Executable
   Threads of a ``multi-threaded`` or ``events-cbg`` executor; default: number
   of CPU cores. Ignored with a warning by ``single-threaded``.
 
+Other arguments before ``--ros-args`` are ignored with a warning.
+
 The container node is called ``ComponentManager``; rename it with
 ``--ros-args -r __node:=<name>``.
 
