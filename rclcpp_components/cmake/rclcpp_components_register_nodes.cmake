@@ -19,7 +19,8 @@
 #
 # :param target: the shared library target
 # :type target: string
-# :param ARGN: the unique plugin names being exported using class_loader
+# :param ARGN: the unique plugin names being exported using class_loader; a
+#   name can't be registered by another target of the package
 # :type ARGN: list of strings
 # :param RESOURCE_INDEX: the ament resource index to register the components
 # :type RESOURCE_INDEX: string
@@ -56,16 +57,21 @@ macro(rclcpp_components_register_nodes target)
           "must be unique (multiple '${_arg}')")
       endif()
       list(APPEND _unique_names "${_arg}")
+      _rclcpp_components_register_plugin_name(
+        "${resource_index}" "${_arg}" "${target}" "rclcpp_components_register_nodes"
+        _rclcpp_components_plugin_is_new)
 
       if(WIN32)
         set(_path "bin")
       else()
         set(_path "lib")
       endif()
-      set_property(
-        DIRECTORY "${PROJECT_SOURCE_DIR}"
-        APPEND_STRING PROPERTY _RCLCPP_COMPONENTS_${resource_index}__NODES
-        "${_arg};${_path}/$<TARGET_FILE_NAME:${target}>\n")
+      if(_rclcpp_components_plugin_is_new)
+        set_property(
+          DIRECTORY "${PROJECT_SOURCE_DIR}"
+          APPEND_STRING PROPERTY _RCLCPP_COMPONENTS_${resource_index}__NODES
+          "${_arg};${_path}/$<TARGET_FILE_NAME:${target}>\n")
+      endif()
       set_property(
         DIRECTORY "${PROJECT_SOURCE_DIR}"
         APPEND PROPERTY _RCLCPP_COMPONENTS_PACKAGE_RESOURCE_INDICES

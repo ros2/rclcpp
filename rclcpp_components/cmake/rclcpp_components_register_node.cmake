@@ -20,7 +20,8 @@
 #
 # :param target: the shared library target
 # :type target: string
-# :param PLUGIN: the plugin name
+# :param PLUGIN: the plugin name; it can't be registered by another target of
+#   the package
 # :type PLUGIN: string
 # :param EXECUTABLE: the node's executable name
 # :type EXECUTABLE: string
@@ -69,10 +70,15 @@ macro(rclcpp_components_register_node target)
   if(WIN32)
     set(_path "bin")
   endif()
-  set_property(
-    DIRECTORY "${PROJECT_SOURCE_DIR}"
-    APPEND_STRING PROPERTY _RCLCPP_COMPONENTS_${resource_index}__NODES
-    "${component};${_path}/$<TARGET_FILE_NAME:${target}>\n")
+  _rclcpp_components_register_plugin_name(
+    "${resource_index}" "${component}" "${target}" "rclcpp_components_register_node"
+    _rclcpp_components_plugin_is_new)
+  if(_rclcpp_components_plugin_is_new)
+    set_property(
+      DIRECTORY "${PROJECT_SOURCE_DIR}"
+      APPEND_STRING PROPERTY _RCLCPP_COMPONENTS_${resource_index}__NODES
+      "${component};${_path}/$<TARGET_FILE_NAME:${target}>\n")
+  endif()
   set_property(
     DIRECTORY "${PROJECT_SOURCE_DIR}"
     APPEND PROPERTY _RCLCPP_COMPONENTS_PACKAGE_RESOURCE_INDICES

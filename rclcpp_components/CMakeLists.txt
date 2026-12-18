@@ -120,6 +120,36 @@ if(BUILD_TESTING)
   if(TARGET benchmark_components)
     target_link_libraries(benchmark_components component_manager)
   endif()
+
+  # Configure a project that registers the same plugin name more than once,
+  # with the rclcpp_components installed by this package.
+  set(_dup_project "${CMAKE_CURRENT_SOURCE_DIR}/test/cmake/duplicate_plugins")
+  set(_dup_args
+    "-DPROJECT_DIR=${_dup_project}"
+    "-Drclcpp_components_DIR=${CMAKE_INSTALL_PREFIX}/share/${PROJECT_NAME}/cmake")
+  set(_dup_error "The plugin name 'pkg::Node' is already registered by the target 'lib_a'")
+  foreach(_case nodes_two_libraries node_two_libraries)
+    ament_add_test(test_duplicate_plugins_${_case}
+      COMMAND "${CMAKE_COMMAND}" ${_dup_args} "-DCASE=${_case}"
+        "-DBINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}/test_duplicate_plugins/${_case}"
+        "-DEXPECTED_ERROR=${_dup_error}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/test/cmake/test_duplicate_plugins.cmake"
+      GENERATE_RESULT_FOR_RETURN_CODE_ZERO
+      TIMEOUT 120)
+  endforeach()
+  ament_add_test(test_duplicate_plugins_same_library
+    COMMAND "${CMAKE_COMMAND}" ${_dup_args} -DCASE=same_library
+      "-DBINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}/test_duplicate_plugins/same_library"
+      -DEXPECTED_ENTRIES=1
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/test/cmake/test_duplicate_plugins.cmake"
+    GENERATE_RESULT_FOR_RETURN_CODE_ZERO
+    TIMEOUT 120)
+  ament_add_test(test_duplicate_plugins_other_resource_index
+    COMMAND "${CMAKE_COMMAND}" ${_dup_args} -DCASE=other_resource_index
+      "-DBINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}/test_duplicate_plugins/other_resource_index"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/test/cmake/test_duplicate_plugins.cmake"
+    GENERATE_RESULT_FOR_RETURN_CODE_ZERO
+    TIMEOUT 120)
 endif()
 
 install(

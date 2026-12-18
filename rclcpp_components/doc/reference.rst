@@ -29,7 +29,8 @@ Available after ``find_package(rclcpp_components REQUIRED)``.
 
 Both write ``share/ament_index/resource_index/<index>/<package>`` when
 ``ament_package()`` runs, one ``<class>;<library path>`` line per component.
-The default index is ``rclcpp_components``.
+The default index is ``rclcpp_components``. A class name registered by two
+libraries of the same package and index is a configure error.
 
 CMake targets
 -------------
