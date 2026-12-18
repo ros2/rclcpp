@@ -119,6 +119,21 @@ It registers one or more classes of ``<target>`` without generating any
 executable. ``<target>`` must be a ``SHARED`` library, and the names must be
 unique within the call.
 
+A plugin name can only be registered by one library of the package (in each
+resource index), since a container would always load the first one. With both
+macros, registering it again for the same library (for example, to generate a
+second executable) adds no index entry, and registering it for another library
+fails at configure time. Here ``comp_options`` also registers
+``comp_options::Greeter`` for ``private_component`` in the default index:
+
+.. code-block:: text
+
+   CMake Error at /opt/ros/rolling/share/rclcpp_components/cmake/rclcpp_components_register_plugin_name.cmake:43 (message):
+     rclcpp_components_register_nodes() The plugin name 'comp_options::Greeter'
+     is already registered by the target 'greeter_component' in the
+     'rclcpp_components' resource index, so 'private_component' can't register
+     it too.  Plugin names must be unique within a package.
+
 Both macros only record the entries: the index file is written by
 ``ament_package()``, so call them before it. Each line of
 ``share/ament_index/resource_index/<index>/<package>`` is
