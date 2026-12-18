@@ -17,6 +17,7 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <vector>
 
 namespace rclcpp
 {
@@ -106,18 +107,27 @@ IntraProcessManager::remove_publisher(uint64_t intra_process_publisher_id)
 bool
 IntraProcessManager::matches_any_publishers(const rmw_gid_t * id) const
 {
-  std::shared_lock<std::shared_timed_mutex> lock(mutex_);
+  // Keep every publisher locked during the lookup alive until after releasing the shared
+  // lock. Its destructor may call remove_publisher(), which locks the mutex exclusively.
+  std::vector<rclcpp::PublisherBase::SharedPtr> publishers_keep_alive;
+  bool found = false;
+  {
+    std::shared_lock<std::shared_timed_mutex> lock(mutex_);
+    publishers_keep_alive.reserve(publishers_.size());
 
-  for (auto & publisher_pair : publishers_) {
-    auto publisher = publisher_pair.second.lock();
-    if (!publisher) {
-      continue;
-    }
-    if (*publisher.get() == id) {
-      return true;
+    for (auto & publisher_pair : publishers_) {
+      auto publisher = publisher_pair.second.lock();
+      if (!publisher) {
+        continue;
+      }
+      publishers_keep_alive.push_back(publisher);
+      if (*publisher.get() == id) {
+        found = true;
+        break;
+      }
     }
   }
-  return false;
+  return found;
 }
 
 size_t
