@@ -34,7 +34,7 @@ namespace rclcpp_action
 /// Create an action server.
 /**
  * All provided callback functions must be non-blocking.
- * This function is equivalent to \sa create_server()` however is using the individual
+ * This function is equivalent to \sa create_server() however is using the individual
  * node interfaces to create the server.
  *
  * \sa Server::Server() for more information.
