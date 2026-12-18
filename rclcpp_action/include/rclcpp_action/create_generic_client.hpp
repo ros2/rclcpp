@@ -23,7 +23,7 @@ namespace rclcpp_action
 {
 /// Create an action generic client.
 /**
- * This function is equivalent to \sa create_generic_client()` however is using the individual
+ * This function is equivalent to \sa create_generic_client() however is using the individual
  * node interfaces to create the client.
  *
  * If enable_feedback_msg_optimization is set to true, an action client can handle up to 6 goals

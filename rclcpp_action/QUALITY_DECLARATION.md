@@ -15,7 +15,7 @@ Below are the rationales, notes, and caveats for this claim, organized by each r
 ### Version Stability [1.ii]
 
 `rclcpp_action` is at a stable version, i.e. `>= 1.0.0`.
-The current version can be found in its [package.xml](package.xml), and its change history can be found in its [CHANGELOG](CHANGELOG.rst).
+The current version can be found in its [package.xml](https://github.com/ros2/rclcpp/blob/rolling/rclcpp_action/package.xml), and its change history can be found in its [CHANGELOG](CHANGELOG.rst).
 
 ### Public API Declaration [1.iii]
 
@@ -45,7 +45,7 @@ All changes will occur through a pull request, check [ROS 2 Developer Guide](htt
 
 ### Contributor Origin [2.ii]
 
-This package uses DCO as its confirmation of contributor origin policy. More information can be found in [CONTRIBUTING](../CONTRIBUTING.md).
+This package uses DCO as its confirmation of contributor origin policy. More information can be found in [CONTRIBUTING](https://github.com/ros2/rclcpp/blob/rolling/CONTRIBUTING.md).
 
 ### Peer Review Policy [2.iii]
 
@@ -78,7 +78,7 @@ The API is publicly available in its [ROS 2 API documentation](http://docs.ros2.
 
 ### License [3.iii]
 
-The license for `rclcpp_action` is Apache 2.0, and a summary is in each source file, the type is declared in the [`package.xml`](./package.xml) manifest file, and a full copy of the license is in the [`LICENSE`](../LICENSE) file.
+The license for `rclcpp_action` is Apache 2.0, and a summary is in each source file, the type is declared in the [`package.xml`](https://github.com/ros2/rclcpp/blob/rolling/rclcpp_action/package.xml) manifest file, and a full copy of the license is in the [`LICENSE`](https://github.com/ros2/rclcpp/blob/rolling/LICENSE) file.
 
 There is an automated test which runs a linter that ensures each file has a license statement. [Here](http://build.ros2.org/view/Rpr/job/Rpr__rclcpp__ubuntu_focal_amd64/lastCompletedBuild/testReport/rclcpp_action/) can be found a list with the latest results of the various linters being run on the package.
 
