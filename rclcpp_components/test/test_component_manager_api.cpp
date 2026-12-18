@@ -150,7 +150,39 @@ void test_components_api(bool use_dedicated_executor)
     EXPECT_EQ(ret, rclcpp::FutureReturnCode::SUCCESS);
     auto result = future.get();
     EXPECT_EQ(result->success, false);
-    EXPECT_EQ(result->error_message, "Failed to find class with the requested plugin name.");
+    EXPECT_EQ(
+      result->error_message,
+      "Failed to find class with the requested plugin name "
+      "'test_rclcpp_components::TestComponent': package 'rclcpp_components' doesn't register "
+      "it. Registered plugin names: test_rclcpp_components::TestComponentFoo, "
+      "test_rclcpp_components::TestComponentBar, test_rclcpp_components::TestComponentNoNode");
+    EXPECT_EQ(result->full_node_name, "");
+    EXPECT_EQ(result->unique_id, 0u);
+  }
+
+  {
+    // Registered class name, but the library doesn't export it.
+    auto request = std::make_shared<composition_interfaces::srv::LoadNode::Request>();
+    request->package_name = "not_exported_rclcpp_components";
+    request->plugin_name = "test_rclcpp_components::TestComponentNotExported";
+
+    auto future = composition_client->async_send_request(request);
+    auto ret = exec->spin_until_future_complete(future, 5s);  // Wait for the result.
+    EXPECT_EQ(ret, rclcpp::FutureReturnCode::SUCCESS);
+    auto result = future.get();
+    EXPECT_EQ(result->success, false);
+    EXPECT_EQ(
+      result->error_message.rfind(
+        "Failed to find class with the requested plugin name "
+        "'test_rclcpp_components::TestComponentNotExported': library '", 0), 0u) <<
+      result->error_message;
+    EXPECT_NE(
+      result->error_message.find(
+        "' doesn't export it. Is "
+        "RCLCPP_COMPONENTS_REGISTER_NODE(test_rclcpp_components::TestComponentNotExported) "
+        "missing?"), std::string::npos) << result->error_message;
+    EXPECT_NE(result->error_message.find("test_component"), std::string::npos) <<
+      result->error_message;
     EXPECT_EQ(result->full_node_name, "");
     EXPECT_EQ(result->unique_id, 0u);
   }
@@ -166,7 +198,10 @@ void test_components_api(bool use_dedicated_executor)
     EXPECT_EQ(ret, rclcpp::FutureReturnCode::SUCCESS);
     auto result = future.get();
     EXPECT_EQ(result->success, false);
-    EXPECT_EQ(result->error_message, "Could not find requested resource in ament index");
+    EXPECT_EQ(
+      result->error_message,
+      "Could not find requested resource in ament index: package 'rclcpp_components_foo' has "
+      "no 'rclcpp_components' resource");
     EXPECT_EQ(result->full_node_name, "");
     EXPECT_EQ(result->unique_id, 0u);
   }

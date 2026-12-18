@@ -94,6 +94,14 @@ if(BUILD_TESTING)
     "${CMAKE_CURRENT_BINARY_DIR}/test_ament_index/$<CONFIG>/share/ament_index/resource_index/rclcpp_components/invalid_${PROJECT_NAME}"
     CONTENT "${invalid_components}")
 
+  # A class that is registered in the index but not exported by the library
+  set(not_exported_components
+    "test_rclcpp_components::TestComponentNotExported;$<TARGET_FILE:test_component>\n")
+  file(GENERATE
+    OUTPUT
+    "${CMAKE_CURRENT_BINARY_DIR}/test_ament_index/$<CONFIG>/share/ament_index/resource_index/rclcpp_components/not_exported_${PROJECT_NAME}"
+    CONTENT "${not_exported_components}")
+
   set(append_library_dirs "${CMAKE_CURRENT_BINARY_DIR}")
   if(WIN32)
     set(append_library_dirs "${append_library_dirs}/$<CONFIG>")

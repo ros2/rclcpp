@@ -119,12 +119,15 @@ Error messages
 
 Returned by ``load_node`` and printed by ``ros2 component load``:
 
-``Could not find requested resource in ament index``
+``Could not find requested resource in ament index: package '<package>' has no 'rclcpp_components' resource``
   The package registers no components in the ``rclcpp_components`` index (or
   doesn't exist).
-``Failed to find class with the requested plugin name.``
-  The plugin name isn't registered for that package, or it is registered but
-  the library doesn't export it with ``RCLCPP_COMPONENTS_REGISTER_NODE``.
+``Failed to find class with the requested plugin name '<plugin>': package '<package>' doesn't register it. Registered plugin names: ...``
+  The plugin name isn't registered for that package. The message lists the
+  names it registers.
+``Failed to find class with the requested plugin name '<plugin>': library '<library>' doesn't export it. Is RCLCPP_COMPONENTS_REGISTER_NODE(<plugin>) missing?``
+  The plugin name is registered, but the library doesn't export it with
+  ``RCLCPP_COMPONENTS_REGISTER_NODE``.
 ``Failed to load library: ...``
   ``class_loader`` couldn't open the library, for example because it isn't
   installed.
