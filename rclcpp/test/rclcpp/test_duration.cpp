@@ -349,6 +349,60 @@ TEST_F(TestDuration, conversions) {
   }
 }
 
+TEST_F(TestDuration, negative_whole_second_saturation) {
+  constexpr int32_t min_s = std::numeric_limits<int32_t>::min();
+  constexpr int64_t min_s_in_ns = RCL_S_TO_NS(static_cast<int64_t>(min_s));
+
+  // whole seconds below the int32 range saturate
+  const int64_t whole_seconds_below_min[] = {
+    static_cast<int64_t>(min_s) - 1,
+    -3000000000LL,
+    -4294967296LL,
+    RCL_NS_TO_S(-MAX_NANOSECONDS),
+  };
+  for (const int64_t seconds : whole_seconds_below_min) {
+    const auto duration = rclcpp::Duration::from_nanoseconds(RCL_S_TO_NS(seconds));
+    const auto duration_msg = static_cast<builtin_interfaces::msg::Duration>(duration);
+    EXPECT_EQ(duration_msg.sec, min_s) << "seconds: " << seconds;
+    EXPECT_EQ(duration_msg.nanosec, 0u) << "seconds: " << seconds;
+  }
+
+  // the most negative int64 value has a fractional part, it saturates too
+  {
+    const auto duration =
+      rclcpp::Duration::from_nanoseconds(std::numeric_limits<int64_t>::min());
+    const auto duration_msg = static_cast<builtin_interfaces::msg::Duration>(duration);
+    EXPECT_EQ(duration_msg.sec, min_s);
+    EXPECT_EQ(duration_msg.nanosec, 0u);
+  }
+
+  // the int32 minimum itself is representable
+  {
+    const auto duration = rclcpp::Duration::from_nanoseconds(min_s_in_ns);
+    const auto duration_msg = static_cast<builtin_interfaces::msg::Duration>(duration);
+    EXPECT_EQ(duration_msg.sec, min_s);
+    EXPECT_EQ(duration_msg.nanosec, 0u);
+    EXPECT_EQ(rclcpp::Duration(duration_msg).nanoseconds(), min_s_in_ns);
+  }
+
+  // and so are the values just above it
+  {
+    const auto duration = rclcpp::Duration::from_nanoseconds(min_s_in_ns + 1);
+    const auto duration_msg = static_cast<builtin_interfaces::msg::Duration>(duration);
+    EXPECT_EQ(duration_msg.sec, min_s);
+    EXPECT_EQ(duration_msg.nanosec, 1u);
+    EXPECT_EQ(rclcpp::Duration(duration_msg).nanoseconds(), min_s_in_ns + 1);
+  }
+
+  // one nanosecond below it saturates
+  {
+    const auto duration = rclcpp::Duration::from_nanoseconds(min_s_in_ns - 1);
+    const auto duration_msg = static_cast<builtin_interfaces::msg::Duration>(duration);
+    EXPECT_EQ(duration_msg.sec, min_s);
+    EXPECT_EQ(duration_msg.nanosec, 0u);
+  }
+}
+
 TEST_F(TestDuration, test_some_constructors) {
   builtin_interfaces::msg::Duration duration_msg;
   duration_msg.sec = 1;
