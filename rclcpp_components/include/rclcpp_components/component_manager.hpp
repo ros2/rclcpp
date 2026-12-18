@@ -91,13 +91,14 @@ public:
    */
   using ComponentResource = std::pair<std::string, std::string>;
 
-  /// Default constructor
+  /// Constructor
   /**
    * Initializes the component manager. It creates the services: load node, unload node
-   * and list nodes.
+   * and list nodes. All arguments have defaults.
    *
-   * \param executor the executor which will spin the node.
-   * \param node_name the name of the node that the data originates from.
+   * \param executor the executor that the loaded components are added to; it can also be set
+   *   later with set_executor().
+   * \param node_name the name of the component manager node.
    * \param node_options additional options to control creation of the node.
    */
   RCLCPP_COMPONENTS_PUBLIC
@@ -115,7 +116,7 @@ public:
   /// Return a list of valid loadable components in a given package.
   /**
    * \param package_name name of the package
-   * \param resource_index name of the executable
+   * \param resource_index name of the ament resource index to read the components from
    * \throws ComponentManagerException if the resource was not found or a invalid resource entry
    * \return a list of component resources
    */
