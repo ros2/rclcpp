@@ -74,6 +74,11 @@ struct GlobalWeakExecutableCache
 
   void clear()
   {
+    // The callbacks point into guard_conditions. They must be removed first, as
+    // the guard conditions may still be triggered by other threads afterwards.
+    for (auto & entry : guard_conditions) {
+      entry.guard_condition->set_on_trigger_callback(nullptr);
+    }
     guard_conditions.clear();
   }
 };
