@@ -108,6 +108,8 @@ EventsCBGExecutor::EventsCBGExecutor(
     number_of_threads :
     std::max(std::thread::hardware_concurrency(), 2U);
 
+  scheduler->create_workers(number_of_threads_);
+
   shutdown_callback_handle_ = context_->add_on_shutdown_callback(
     [weak_gc = std::weak_ptr<rclcpp::GuardCondition> {shutdown_guard_condition_}]() {
       auto strong_gc = weak_gc.lock();
@@ -365,9 +367,7 @@ void EventsCBGExecutor::sync_callback_groups()
 void
 EventsCBGExecutor::run(size_t this_thread_number, bool block_initially)
 {
-  (void) this_thread_number;
-
-  cbg_executor::Worker worker;
+  cbg_executor::Worker & worker = scheduler->get_worker(this_thread_number);
 
   while (rclcpp::ok(this->context_) && !cancel_requested_.load() ) {
     if(block_initially) {
@@ -399,8 +399,7 @@ EventsCBGExecutor::run(
   size_t this_thread_number,
   const std::function<void(const std::exception & e)> & exception_handler)
 {
-  (void) this_thread_number;
-  cbg_executor::Worker worker;
+  cbg_executor::Worker & worker = scheduler->get_worker(this_thread_number);
 
   while (rclcpp::ok(this->context_) && !cancel_requested_.load() ) {
     sync_callback_groups();
@@ -444,10 +443,9 @@ void EventsCBGExecutor::spin_once_internal(std::chrono::nanoseconds timeout)
       timeout = std::chrono::hours(10000);
     }
 
-    cbg_executor::Worker worker;
+    // nobody else uses the worker, as only one spin function can be active
+    cbg_executor::Worker & worker = scheduler->get_worker(0);
 
-    // block_worker_thread_for removes the worker from the queue again
-    // before returning, so the stack allocated worker is safe to use here
     scheduler->block_worker_thread_for(&worker, timeout, cancel_requested_);
 
     ready_entity = scheduler->get_next_ready_entity();
