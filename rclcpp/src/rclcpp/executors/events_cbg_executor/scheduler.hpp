@@ -84,15 +84,13 @@ struct Worker
 /**
  * Queue of blocked (idle) worker threads.
  *
- * All member functions must be called while holding workers_mutex.
- * The mutex is exposed so that the scheduler can lock it together
- * with its own ready_callback_groups_mutex, which is needed to make
+ * The queue has no mutex of its own. It is protected by the
+ * ready_callback_groups_mutex of the scheduler, which makes
  * "check for work and enqueue self" atomic with respect to
- * "add work and wake a worker".
+ * "add work and wake a worker", without taking a second lock.
  */
 struct WorkerQueue
 {
-  std::mutex workers_mutex;
   std::deque<Worker *> workers;
 
   /**
@@ -442,6 +440,7 @@ private:
    */
   void callback_group_ready(CallbackGroupHandle *handle)
   {
+    Worker * worker = nullptr;
     {
       std::lock_guard l(ready_callback_groups_mutex);
 
@@ -454,9 +453,14 @@ private:
         ready_callback_groups.push_back(handle);
         handle->in_queue = true;
       }
+
+      // decided under the same lock, to avoid locking the mutex a second time
+      worker = pop_worker_to_unblock();
     }
 
-    unblock_one_worker_thread();
+    if(worker != nullptr) {
+      worker->unblock();
+    }
   }
 
   /**
@@ -655,24 +659,19 @@ private:
 
   /**
    * Wakes up one blocked worker thread, unless a worker is already
-   * on its way to get_next_ready_entity(). The flag is only set if
-   * a worker was actually woken, otherwise no one would ever clear it.
+   * on its way to get_next_ready_entity().
    */
   void unblock_one_worker_thread()
   {
     Worker * worker = nullptr;
     {
-      std::scoped_lock l(ready_callback_groups_mutex, worker_queue.workers_mutex);
-      if(worker_checking_for_work) {
-        return;
-      }
-      worker = worker_queue.pop_blocked_worker_thread();
-      if(worker == nullptr) {
-        return;
-      }
-      worker_checking_for_work = true;
+      std::lock_guard l(ready_callback_groups_mutex);
+      worker = pop_worker_to_unblock();
     }
-    worker->unblock();
+
+    if(worker != nullptr) {
+      worker->unblock();
+    }
   }
 
   /**
@@ -704,7 +703,7 @@ private:
     // nobody is waiting any more after this call
     bool removed = false;
     {
-      std::lock_guard lk(worker_queue.workers_mutex);
+      std::lock_guard lk(ready_callback_groups_mutex);
       removed = worker_queue.remove_worker_thread(worker);
     }
     if(!removed) {
@@ -722,7 +721,7 @@ private:
   {
     std::deque<Worker *> workers;
     {
-      std::lock_guard lk(worker_queue.workers_mutex);
+      std::lock_guard lk(ready_callback_groups_mutex);
       workers = worker_queue.release_all_worker_threads();
     }
     for(Worker * worker : workers) {
@@ -809,13 +808,33 @@ protected:
   }
 
   /**
+   * Returns the blocked worker that shall be woken up, or nullptr if no worker is blocked,
+   * or if a worker is already on its way to get_next_ready_entity(). The flag is only set
+   * if a worker is returned, otherwise no one would ever clear it.
+   *
+   * Must be called under lock of ready_callback_groups_mutex. The caller
+   * must call unblock() on the returned worker after releasing the lock.
+   */
+  Worker * pop_worker_to_unblock()
+  {
+    if(worker_checking_for_work) {
+      return nullptr;
+    }
+    Worker * worker = worker_queue.pop_blocked_worker_thread();
+    if(worker != nullptr) {
+      worker_checking_for_work = true;
+    }
+    return worker;
+  }
+
+  /**
    * Returns true if the worker was enqueued and shall block.
    * Returns false if there is work pending or cancel_requested is set.
    */
   bool prepare_and_enqueue_worker(Worker * worker, const std::atomic_bool & cancel_requested)
   {
     worker->prepare_block();
-    std::scoped_lock l(ready_callback_groups_mutex, worker_queue.workers_mutex);
+    std::lock_guard l(ready_callback_groups_mutex);
     if(has_executable_management_event() || !ready_callback_groups.empty()) {
       return false;
     }
@@ -843,7 +862,8 @@ protected:
 
   std::vector<Worker> all_workers;
 
-  // The workers that are currently blocked
+  // The workers that are currently blocked.
+  // Protected by ready_callback_groups_mutex.
   WorkerQueue worker_queue;
 
   std::list<std::unique_ptr<CallbackGroupHandle>> callback_groups;
