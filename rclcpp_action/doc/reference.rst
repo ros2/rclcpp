@@ -10,12 +10,11 @@ The full C++ API is in the generated API pages of this package.
 Headers
 -------
 
-``#include "rclcpp_action/rclcpp_action.hpp"`` brings in the typed client and server:
-``client.hpp``, ``client_goal_handle.hpp``, ``create_client.hpp``, ``create_server.hpp``, ``graph.hpp``,
-``server.hpp`` and ``server_goal_handle.hpp``.
-
-The generic client is not included; use ``rclcpp_action/create_generic_client.hpp``
-(or ``generic_client.hpp``).
+``#include "rclcpp_action/rclcpp_action.hpp"`` brings in the whole public API:
+the typed client and server (``client.hpp``, ``client_goal_handle.hpp``, ``create_client.hpp``,
+``create_server.hpp``, ``server.hpp``, ``server_goal_handle.hpp``), the generic client
+(``generic_client.hpp``, ``generic_client_goal_handle.hpp``, ``create_generic_client.hpp``),
+``graph.hpp``, ``exceptions.hpp``, ``qos.hpp`` and ``types.hpp``.
 
 In CMake, link to ``rclcpp_action::rclcpp_action``, and add ``<depend>rclcpp_action</depend>`` to
 ``package.xml``.
