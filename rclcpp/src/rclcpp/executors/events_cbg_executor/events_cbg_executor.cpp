@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include <chrono>
+#include <deque>
 #include <exception>
 #include <functional>
 #include <memory>
@@ -37,43 +38,43 @@ namespace cbg_executor
 {
 struct GlobalWeakExecutableCache
 {
-  std::vector<cbg_executor::GuardConditionWithFunction> guard_conditions;
+  // A deque, as the trigger callbacks registered below point at the entries: adding an entry
+  // must not move the others.
+  std::deque<cbg_executor::GuardConditionWithFunction> guard_conditions;
 
   GlobalWeakExecutableCache() = default;
-  GlobalWeakExecutableCache(const GlobalWeakExecutableCache &) = default;
-  GlobalWeakExecutableCache(GlobalWeakExecutableCache &&) = default;
+  GlobalWeakExecutableCache(const GlobalWeakExecutableCache &) = delete;
+  GlobalWeakExecutableCache(GlobalWeakExecutableCache &&) = delete;
   ~GlobalWeakExecutableCache()
   {
-    for (const auto & gc_ref : guard_conditions) {
-      gc_ref.guard_condition->set_on_trigger_callback(nullptr);
-    }
+    clear();
   }
 
-  GlobalWeakExecutableCache & operator=(const GlobalWeakExecutableCache &) = default;
-  GlobalWeakExecutableCache & operator=(GlobalWeakExecutableCache &&) = default;
+  GlobalWeakExecutableCache & operator=(const GlobalWeakExecutableCache &) = delete;
+  GlobalWeakExecutableCache & operator=(GlobalWeakExecutableCache &&) = delete;
 
   void add_guard_condition_event(
     const rclcpp::GuardCondition::SharedPtr & ptr,
     std::function<void(void)> fun)
   {
-    guard_conditions.emplace_back(ptr, std::move(fun));
+    auto & entry = guard_conditions.emplace_back(ptr, std::move(fun));
 
-    // reset all lambdas in case the guard_conditions vector
-    // was resized and the entry ptrs were moved
-    for (auto & entry : guard_conditions) {
-      entry.guard_condition->set_on_trigger_callback(
-        [ptr = &entry](size_t nr_events) {
-          for (size_t i = 0; i < nr_events; i++) {
-            if (ptr->handle_guard_condition_fun) {
-              ptr->handle_guard_condition_fun();
-            }
+    entry.guard_condition->set_on_trigger_callback(
+      [ptr = &entry](size_t nr_events) {
+        for (size_t i = 0; i < nr_events; i++) {
+          if (ptr->handle_guard_condition_fun) {
+            ptr->handle_guard_condition_fun();
           }
-        });
-    }
+        }
+      });
   }
 
   void clear()
   {
+    // the callbacks point at the entries that are about to be destroyed
+    for (const auto & gc_ref : guard_conditions) {
+      gc_ref.guard_condition->set_on_trigger_callback(nullptr);
+    }
     guard_conditions.clear();
   }
 };
