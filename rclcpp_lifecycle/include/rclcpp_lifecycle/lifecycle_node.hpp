@@ -256,6 +256,7 @@ public:
     )
   );
 
+  /// \cond DEPRECATED_SUBSCRIPTION_CALLBACKS
   // TODO(christophebedard): remove after Makoa
   /// Create and return a Subscription.
   /**
@@ -283,6 +284,7 @@ public:
       MessageMemoryStrategyT::create_default()
     )
   );
+  /// \endcond
 
   /// Create a timer that uses the wall clock to drive the callback.
   /**
@@ -367,6 +369,7 @@ public:
     )
   );
 
+  /// \cond DEPRECATED_SUBSCRIPTION_CALLBACKS
   // TODO(christophebedard): remove after Makoa
   /// Create and return a GenericSubscription.
   /**
@@ -390,6 +393,7 @@ public:
       rclcpp::SubscriptionOptionsWithAllocator<AllocatorT>()
     )
   );
+  /// \endcond
 
   /// Declare and initialize a parameter, return the effective value.
   /**
