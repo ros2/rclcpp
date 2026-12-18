@@ -14,9 +14,12 @@
 
 
 #include <gtest/gtest.h>
+#include <cstdarg>
+#include <cstdio>
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <stdexcept>
 
@@ -25,6 +28,7 @@
 
 #include "rclcpp/utilities.hpp"
 #include "rclcpp_lifecycle/lifecycle_node.hpp"
+#include "rcutils/logging.h"
 
 using lifecycle_msgs::msg::State;
 using lifecycle_msgs::msg::Transition;
@@ -132,4 +136,39 @@ TEST_F(TestCallbackExceptions, negative_on_error_with_code) {
   rclcpp_lifecycle::node_interfaces::LifecycleNodeInterface::CallbackReturn ret;
   test_node->configure(ret);
   EXPECT_EQ(rclcpp_lifecycle::node_interfaces::LifecycleNodeInterface::CallbackReturn::ERROR, ret);
+}
+
+namespace
+{
+std::vector<std::string> g_log_messages;
+
+void capture_log(
+  const rcutils_log_location_t *, int, const char *, rcutils_time_point_value_t,
+  const char * format, va_list * args)
+{
+  va_list args_copy;
+  va_copy(args_copy, *args);
+  char buffer[1024];
+  vsnprintf(buffer, sizeof(buffer), format, args_copy);
+  va_end(args_copy);
+  g_log_messages.emplace_back(buffer);
+}
+}  // namespace
+
+TEST_F(TestCallbackExceptions, log_names_the_transition_state_and_callback) {
+  auto test_node = std::make_shared<PositiveCallbackExceptionNode>("testnode");
+
+  g_log_messages.clear();
+  auto previous_handler = rcutils_logging_get_output_handler();
+  rcutils_logging_set_output_handler(capture_log);
+  test_node->trigger_transition(rclcpp_lifecycle::Transition(Transition::TRANSITION_CONFIGURE));
+  rcutils_logging_set_output_handler(previous_handler);
+
+  std::vector<std::string> expected = {
+    "Caught exception in callback for transition state configuring (on_configure)",
+    "Original error: custom exception raised in configure callback",
+  };
+  ASSERT_GE(g_log_messages.size(), expected.size());
+  EXPECT_EQ(expected[0], g_log_messages[0]);
+  EXPECT_EQ(expected[1], g_log_messages[1]);
 }

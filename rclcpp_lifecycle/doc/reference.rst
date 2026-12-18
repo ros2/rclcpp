@@ -224,11 +224,11 @@ A callback that returns ``ERROR`` logs:
 
    [WARN] [<time>] [<node>]: Callback returned ERROR during the transition: <transition>
 
-A callback that throws logs the transition state id and the exception:
+A callback that throws logs the transition state, the callback and the exception:
 
 .. code-block:: text
 
-   [ERROR] [<time>] [<node>]: Caught exception in callback for transition 10
+   [ERROR] [<time>] [<node>]: Caught exception in callback for transition state configuring (on_configure)
    [ERROR] [<time>] [<node>]: Original error: something went wrong
 
 A transition that isn't possible from the current state logs (in ``rcl_lifecycle``):

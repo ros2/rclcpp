@@ -20,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include "lifecycle_msgs/msg/state.hpp"
 #include "lifecycle_msgs/msg/transition_description.hpp"
 #include "lifecycle_msgs/msg/transition_event.h"  // for getting the c-typesupport
 #include "lifecycle_msgs/msg/transition_event.hpp"
@@ -504,6 +505,31 @@ LifecycleNode::LifecycleNodeInterfaceImpl::change_state(
   return RCL_RET_OK;
 }
 
+namespace
+{
+const char *
+callback_name_for_transition_state(unsigned int state_id)
+{
+  using lifecycle_msgs::msg::State;
+  switch (state_id) {
+    case State::TRANSITION_STATE_CONFIGURING:
+      return "on_configure";
+    case State::TRANSITION_STATE_CLEANINGUP:
+      return "on_cleanup";
+    case State::TRANSITION_STATE_SHUTTINGDOWN:
+      return "on_shutdown";
+    case State::TRANSITION_STATE_ACTIVATING:
+      return "on_activate";
+    case State::TRANSITION_STATE_DEACTIVATING:
+      return "on_deactivate";
+    case State::TRANSITION_STATE_ERRORPROCESSING:
+      return "on_error";
+    default:
+      return "custom callback";
+  }
+}
+}  // namespace
+
 node_interfaces::LifecycleNodeInterface::CallbackReturn
 LifecycleNode::LifecycleNodeInterfaceImpl::execute_callback(
   unsigned int cb_id, const State & previous_state) const
@@ -517,9 +543,14 @@ LifecycleNode::LifecycleNodeInterfaceImpl::execute_callback(
     try {
       cb_success = callback(State(previous_state));
     } catch (const std::exception & e) {
+      // cb_id is the id of the transition state the callback runs in, e.g. Configuring for
+      // on_configure. current_state_ was set to that state just before the callback was called.
+      const std::string state_label =
+        current_state_.id() == cb_id ? current_state_.label() : std::to_string(cb_id);
       RCLCPP_ERROR(
         node_logging_interface_->get_logger(),
-        "Caught exception in callback for transition %d", it->first);
+        "Caught exception in callback for transition state %s (%s)",
+        state_label.c_str(), callback_name_for_transition_state(cb_id));
       RCLCPP_ERROR(
         node_logging_interface_->get_logger(),
         "Original error: %s", e.what());
