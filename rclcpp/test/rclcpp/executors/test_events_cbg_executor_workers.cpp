@@ -1,0 +1,83 @@
+// Copyright 2026 Cellumation GmbH.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <ctime>
+#include <memory>
+#include <thread>
+
+#include "rclcpp/rclcpp.hpp"
+#include "rclcpp/executors/events_cbg_executor/events_cbg_executor.hpp"
+
+using namespace std::chrono_literals;
+
+class TestEventsCBGExecutorWorkers : public testing::Test
+{
+protected:
+  void SetUp() override
+  {
+    rclcpp::init(0, nullptr);
+    node = std::make_shared<rclcpp::Node>("test_events_cbg_executor_workers");
+    executor = std::make_unique<rclcpp::executors::EventsCBGExecutor>(
+      rclcpp::ExecutorOptions(), 4);
+    executor->add_node(node);
+  }
+
+  void TearDown() override
+  {
+    executor.reset();
+    node.reset();
+    rclcpp::shutdown();
+  }
+
+  rclcpp::Node::SharedPtr node;
+  std::unique_ptr<rclcpp::executors::EventsCBGExecutor> executor;
+};
+
+/// The workers must also block, if the executor was canceled before
+TEST_F(TestEventsCBGExecutorWorkers, no_busy_waiting_after_cancel)
+{
+  for (int i = 0; i < 3; i++) {
+    std::thread spin_thread([this]() {executor->spin();});
+    while (!executor->is_spinning()) {
+      std::this_thread::sleep_for(1ms);
+    }
+    // give the workers time to block
+    std::this_thread::sleep_for(50ms);
+
+    const std::clock_t cpu_start = std::clock();
+    std::this_thread::sleep_for(300ms);
+    const double cpu_seconds = static_cast<double>(std::clock() - cpu_start) / CLOCKS_PER_SEC;
+    // a single busy worker would need 0.3 s
+    EXPECT_LT(cpu_seconds, 0.1) << "spin " << i;
+
+    executor->cancel();
+    spin_thread.join();
+  }
+}
+
+/// Cancel must not be lost, if the workers are about to block
+TEST_F(TestEventsCBGExecutorWorkers, cancel_while_workers_start_to_block)
+{
+  for (int i = 0; i < 500; i++) {
+    std::thread spin_thread([this]() {executor->spin();});
+    while (!executor->is_spinning()) {
+      std::this_thread::yield();
+    }
+    executor->cancel();
+    spin_thread.join();
+  }
+}

@@ -557,6 +557,13 @@ if(TARGET test_events_cbg_executor_add_remove)
   target_link_libraries(test_events_cbg_executor_add_remove ${PROJECT_NAME} test_msgs::test_msgs)
 endif()
 
+ament_add_ros_isolated_gtest(test_events_cbg_executor_workers
+  executors/test_events_cbg_executor_workers.cpp
+  APPEND_LIBRARY_DIRS "${append_library_dirs}")
+if(TARGET test_events_cbg_executor_workers)
+  target_link_libraries(test_events_cbg_executor_workers ${PROJECT_NAME})
+endif()
+
 ament_add_ros_isolated_gtest(test_entities_collector executors/test_entities_collector.cpp
   APPEND_LIBRARY_DIRS "${append_library_dirs}" TIMEOUT 120)
 if(TARGET test_entities_collector)

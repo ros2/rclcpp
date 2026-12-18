@@ -754,7 +754,7 @@ EventsCBGExecutor::run(size_t this_thread_number, bool block_initially)
   while (rclcpp::ok(this->context_) && !cancel_requested_.load() ) {
     if(block_initially) {
       block_initially = false;
-      scheduler->block_worker_thread(&worker);
+      scheduler->block_worker_thread(&worker, cancel_requested_);
     }
 
     auto ready_entity = scheduler->get_next_ready_entity();
@@ -769,7 +769,7 @@ EventsCBGExecutor::run(size_t this_thread_number, bool block_initially)
     }
 
     if(!ready_entity.entity) {
-      scheduler->block_worker_thread(&worker);
+      scheduler->block_worker_thread(&worker, cancel_requested_);
       continue;
     }
 
@@ -803,7 +803,7 @@ EventsCBGExecutor::run(
     }
 
     if(!ready_entity.entity) {
-      scheduler->block_worker_thread(&worker);
+      scheduler->block_worker_thread(&worker, cancel_requested_);
       continue;
     }
 
@@ -849,7 +849,7 @@ void EventsCBGExecutor::spin_once_internal(std::chrono::nanoseconds timeout)
 
     // block_worker_thread_for removes the worker from the queue again
     // before returning, so the stack allocated worker is safe to use here
-    scheduler->block_worker_thread_for(&worker, timeout);
+    scheduler->block_worker_thread_for(&worker, timeout, cancel_requested_);
 
     ready_entity = get_next_ready_entity();
 
