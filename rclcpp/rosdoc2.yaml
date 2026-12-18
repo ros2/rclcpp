@@ -1,0 +1,20 @@
+type: 'rosdoc2 config'
+version: 1
+
+---
+
+settings:
+    generate_package_index: true
+    always_run_doxygen: false
+    always_run_sphinx_apidoc: false
+
+builders:
+    - doxygen: {
+        name: 'rclcpp Public C/C++ API',
+        output_dir: 'generated/doxygen'
+    }
+    - sphinx: {
+        name: 'rclcpp',
+        doxygen_xml_directory: 'generated/doxygen/xml',
+        output_dir: ''
+    }
