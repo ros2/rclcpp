@@ -371,7 +371,7 @@ TEST_F(TestWaitSet, failed_removal_preserves_subscription_waitable_ownership) {
     rclcpp::NodeOptions().use_intra_process_comms(true));
   rclcpp::SubscriptionOptions options;
   options.use_default_callbacks = false;
-  options.event_callbacks.deadline_callback = [](auto) {};
+  options.event_callbacks.matched_callback = [](auto) {};
   auto do_nothing = [](std::shared_ptr<const test_msgs::msg::BasicTypes>) {};
   auto sub =
     node->create_subscription<test_msgs::msg::BasicTypes>("~/test", 1, do_nothing, options);
