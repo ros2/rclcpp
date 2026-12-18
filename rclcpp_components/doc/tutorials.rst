@@ -153,14 +153,14 @@ the executor:
 .. code-block:: console
 
    $ ros2 run rclcpp_components component_container --help
-   [INFO] [1797593208.592137172] [component_container]: Usage: component_container [--executor-type <single-threaded|multi-threaded|events-cbg>]
+   [INFO] [1797628703.156263700] [component_container]: Usage: component_container [--executor-type <single-threaded|multi-threaded|events-cbg>]
                               [--isolated]
           component_container --help|-h
    Defaults: single-threaded, non-isolated
              if multi-threaded: omitting thread_num means the executor will run with max available on system
    Examples: component_container --executor-type single-threaded
-             component_container --executor-type multi-threaded --ros_args -p thread_num:=4
-             component_container --executor-type events-cbg --isolated --ros_args -p thread_num:=1
+             component_container --executor-type multi-threaded --ros-args -p thread_num:=4
+             component_container --executor-type events-cbg --isolated --ros-args -p thread_num:=1
 
 ``--executor-type``
   ``single-threaded`` (default), ``multi-threaded`` or ``events-cbg``.
@@ -173,9 +173,8 @@ the executor:
   Without it, the number of CPU cores is used. A ``single-threaded`` container
   ignores it with a warning.
 
-Pass ``thread_num`` after ``--ros-args`` (the ``--ros_args`` in the help text
-above is not recognized, and the parameter is then ignored). The container
-logs its configuration at debug level:
+Pass ``thread_num`` after ``--ros-args``. The container logs its
+configuration at debug level:
 
 .. code-block:: console
 
@@ -496,11 +495,12 @@ Invalid container options
    [ERROR] [1797592933.382240860] [component_container]: Invalid executor type: MultiThreaded
 
 The executor names are lower case with a dash. Unknown options, such as
-``--multi-threaded``, are ignored without a message, and the container starts
+``--multi-threaded``, are ignored with a warning, and the container starts
 with the default single-threaded executor:
 
 .. code-block:: console
 
    $ ros2 run rclcpp_components component_container --multi-threaded \
        --ros-args --log-level component_container:=debug
-   [DEBUG] [1797593210.194336423] [component_container]: Creating non-isolated component container with executor_type: single-threaded
+   [WARN] [1797628704.774599057] [component_container]: Ignoring unknown argument '--multi-threaded' (see --help)
+   [DEBUG] [1797628704.780855695] [component_container]: Creating non-isolated component container with executor_type: single-threaded

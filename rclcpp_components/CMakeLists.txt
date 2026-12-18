@@ -113,6 +113,16 @@ if(BUILD_TESTING)
     target_link_libraries(test_component_manager_api component_manager)
   endif()
 
+  if(NOT WIN32)
+    # Runs the component_container executable, with `timeout` to stop it.
+    ament_add_gtest(test_component_container test/test_component_container.cpp TIMEOUT 60)
+    if(TARGET test_component_container)
+      target_compile_definitions(test_component_container PRIVATE
+        "COMPONENT_CONTAINER_PATH=\"$<TARGET_FILE:component_container>\"")
+      add_dependencies(test_component_container component_container)
+    endif()
+  endif()
+
   ament_add_google_benchmark(benchmark_components
     test/benchmark/benchmark_components.cpp
     APPEND_ENV AMENT_PREFIX_PATH=${CMAKE_CURRENT_BINARY_DIR}/test_ament_index/$<CONFIG>
