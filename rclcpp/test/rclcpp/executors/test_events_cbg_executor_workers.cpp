@@ -14,6 +14,7 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
 #include <ctime>
 #include <memory>
@@ -80,4 +81,25 @@ TEST_F(TestEventsCBGExecutorWorkers, cancel_while_workers_start_to_block)
     executor->cancel();
     spin_thread.join();
   }
+}
+
+/// A wakeup that races with the timeout of spin_once must neither access a destroyed
+/// worker, nor hit the next call of spin_once. Mainly useful with a sanitizer.
+TEST_F(TestEventsCBGExecutorWorkers, spin_once_timeout_races_with_wakeup)
+{
+  auto guard_condition = node->get_node_base_interface()->get_shared_notify_guard_condition();
+  std::atomic_bool done{false};
+  std::thread trigger_thread(
+    [&]() {
+      while (!done) {
+        guard_condition->trigger();
+        std::this_thread::sleep_for(20us);
+      }
+    });
+
+  for (int i = 0; i < 10000; i++) {
+    executor->spin_once(std::chrono::microseconds(i % 100));
+  }
+  done = true;
+  trigger_thread.join();
 }
