@@ -217,7 +217,7 @@ not to inactive.
 .. code-block:: text
 
    [INFO] [<time>] [return_codes]: on_configure returns throw
-   [ERROR] [<time>] [return_codes]: Caught exception in callback for transition 10
+   [ERROR] [<time>] [return_codes]: Caught exception in callback for transition state configuring (on_configure)
    [ERROR] [<time>] [return_codes]: Original error: something went wrong
    [WARN] [<time>] [return_codes]: Callback returned ERROR during the transition: configure
    [INFO] [<time>] [return_codes]: on_error called from state unconfigured
@@ -225,7 +225,7 @@ not to inactive.
 
 The ``State`` passed to ``on_error`` is the state the failed transition started from (``inactive`` and
 ``unconfigured`` above), not *ErrorProcessing*.
-In the "Caught exception" message, ``10`` is the id of the *Configuring* state.
+The "Caught exception" message names the transition state the callback ran in and the callback.
 
 .. _managed-entities:
 
