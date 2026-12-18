@@ -103,8 +103,6 @@ struct WorkerQueue
   std::mutex workers_mutex;
   std::deque<Worker *> workers;
 
-  bool release_workers = false;
-
   /**
    * Removes and returns the most recently blocked worker, or nullptr
    * if no worker is blocked.
@@ -121,16 +119,11 @@ struct WorkerQueue
   }
 
   /**
-   * Registers the worker as blocked. Returns false if the queue was
-   * released and the worker must not block.
+   * Registers the worker as blocked.
    */
-  bool push_blocked_worker_thread(Worker * worker)
+  void push_blocked_worker_thread(Worker * worker)
   {
-    if(release_workers) {
-      return false;
-    }
     workers.push_front(worker);
-    return true;
   }
 
   /**
@@ -147,15 +140,13 @@ struct WorkerQueue
   }
 
   /**
-   * Removes all blocked workers from the queue and marks the queue as
-   * released. Returns the removed workers, the caller must unblock them
-   * after dropping the lock.
+   * Removes all blocked workers from the queue. Returns the removed
+   * workers, the caller must unblock them after dropping the lock.
    */
   std::deque<Worker *> release_all_worker_threads()
   {
     std::deque<Worker *> cpy;
     cpy.swap(workers);
-    release_workers = true;
     return cpy;
   }
 };
@@ -509,19 +500,22 @@ private:
    * registering as blocked happens atomically under the same lock that
    * callback_group_ready / trigger_sync use to add work, so no wakeup
    * can be lost in between. Returns immediately if work showed up,
-   * or if the worker queue was released.
+   * or if cancel_requested is set.
+   *
+   * @param cancel_requested must be set before calling release_all_worker_threads
    */
-  void block_worker_thread(Worker * worker)
+  void block_worker_thread(Worker * worker, const std::atomic_bool & cancel_requested)
   {
-    if(!prepare_and_enqueue_worker(worker)) {
+    if(!prepare_and_enqueue_worker(worker, cancel_requested)) {
       return;
     }
     worker->block();
   }
 
-  void block_worker_thread_for(Worker * worker, std::chrono::nanoseconds timeout)
+  void block_worker_thread_for(
+    Worker * worker, std::chrono::nanoseconds timeout, const std::atomic_bool & cancel_requested)
   {
-    if(!prepare_and_enqueue_worker(worker)) {
+    if(!prepare_and_enqueue_worker(worker, cancel_requested)) {
       return;
     }
     worker->block_for(timeout);
@@ -531,6 +525,10 @@ private:
     worker_queue.remove_worker_thread(worker);
   }
 
+  /**
+   * Wakes up all blocked workers. Workers that try to block afterwards
+   * are only stopped by the cancel_requested flag given to them.
+   */
   void release_all_worker_threads()
   {
     std::deque<Worker *> workers;
@@ -549,16 +547,22 @@ protected:
 
   /**
    * Returns true if the worker was enqueued and shall block.
-   * Returns false if there is work pending or the queue was released.
+   * Returns false if there is work pending or cancel_requested is set.
    */
-  bool prepare_and_enqueue_worker(Worker * worker)
+  bool prepare_and_enqueue_worker(Worker * worker, const std::atomic_bool & cancel_requested)
   {
     worker->prepare_block();
     std::scoped_lock l(ready_callback_groups_mutex, worker_queue.workers_mutex);
     if(needs_sync || !ready_callback_groups.empty()) {
       return false;
     }
-    return worker_queue.push_blocked_worker_thread(worker);
+    // Must be checked under the lock. Either release_all_worker_threads
+    // finds us in the queue, or we see the flag that was set before.
+    if(cancel_requested) {
+      return false;
+    }
+    worker_queue.push_blocked_worker_thread(worker);
+    return true;
   }
 
   // sync function, will be triggered if the executor needs
