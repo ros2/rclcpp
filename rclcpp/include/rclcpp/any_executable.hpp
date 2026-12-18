@@ -38,6 +38,8 @@ struct AnyExecutable
   RCLCPP_PUBLIC
   virtual ~AnyExecutable();
 
+  // Declared first so that it is released last
+  std::shared_ptr<void> execution_token;
   // Only one of the following pointers will be set.
   rclcpp::SubscriptionBase::SharedPtr subscription;
   rclcpp::TimerBase::SharedPtr timer;

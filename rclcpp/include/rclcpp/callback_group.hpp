@@ -16,6 +16,7 @@
 #define RCLCPP__CALLBACK_GROUP_HPP_
 
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -160,6 +161,26 @@ public:
   std::atomic_bool &
   can_be_taken_from();
 
+  /// Return a token to hold while executing from this group, or nullptr if it is retired.
+  RCLCPP_PUBLIC
+  std::shared_ptr<void>
+  try_start_execution();
+
+  /// Stop new executions from this group.
+  RCLCPP_PUBLIC
+  void
+  retire();
+
+  /// Return true if retire() has been called.
+  RCLCPP_PUBLIC
+  bool
+  is_retired() const;
+
+  /// Return true if a token from try_start_execution() is still held.
+  RCLCPP_PUBLIC
+  bool
+  is_executing() const;
+
   /// Get the group type.
   /**
    * \return the group type
@@ -264,6 +285,9 @@ protected:
   std::vector<rclcpp::ClientBase::WeakPtr> client_ptrs_;
   std::vector<rclcpp::Waitable::WeakPtr> waitable_ptrs_;
   std::atomic_bool can_be_taken_from_;
+  // Execution count and retired bit, shared with the tokens which may outlive the group
+  const std::shared_ptr<std::atomic<uint64_t>> execution_state_ =
+    std::make_shared<std::atomic<uint64_t>>(0u);
   const bool automatically_add_to_executor_with_node_;
   // defer the creation of the guard condition
   std::shared_ptr<rclcpp::GuardCondition> notify_guard_condition_ = nullptr;

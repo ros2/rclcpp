@@ -162,6 +162,7 @@ ready_executables(
       rclcpp::AnyExecutable exec;
       exec.timer = entity;
       exec.callback_group = group_info;
+      exec.execution_token = group_info->try_start_execution();
       executables.push_back(exec);
       added++;
     }
@@ -182,6 +183,7 @@ ready_executables(
       rclcpp::AnyExecutable exec;
       exec.subscription = entity;
       exec.callback_group = group_info;
+      exec.execution_token = group_info->try_start_execution();
       executables.push_back(exec);
       added++;
     }
@@ -202,6 +204,7 @@ ready_executables(
       rclcpp::AnyExecutable exec;
       exec.service = entity;
       exec.callback_group = group_info;
+      exec.execution_token = group_info->try_start_execution();
       executables.push_back(exec);
       added++;
     }
@@ -222,6 +225,7 @@ ready_executables(
       rclcpp::AnyExecutable exec;
       exec.client = entity;
       exec.callback_group = group_info;
+      exec.execution_token = group_info->try_start_execution();
       executables.push_back(exec);
       added++;
     }
@@ -242,6 +246,7 @@ ready_executables(
     rclcpp::AnyExecutable exec;
     exec.waitable = waitable;
     exec.callback_group = group_info;
+    exec.execution_token = group_info->try_start_execution();
     executables.push_back(exec);
     added++;
   }

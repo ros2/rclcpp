@@ -15,6 +15,8 @@
 #include "rclcpp_components/component_manager.hpp"
 
 #include <filesystem>
+#include <algorithm>
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <stdexcept>
@@ -358,9 +360,46 @@ ComponentManager::on_unload_node(
     response->error_message = ss.str();
     RCLCPP_WARN(get_logger(), "%s", ss.str().c_str());
   } else {
+    // Stop new callbacks from starting in the groups given to the executor
+    std::vector<rclcpp::CallbackGroup::SharedPtr> callback_groups;
+    wrapper->second.get_node_base_interface()->for_each_callback_group(
+      [&callback_groups](const rclcpp::CallbackGroup::SharedPtr & group) {
+        if (group->automatically_add_to_executor_with_node()) {
+          group->retire();
+          callback_groups.push_back(group);
+        }
+      });
     remove_node_from_executor(request->unique_id);
+
+    // Waiting here for running callbacks could deadlock, so destroy later
+    pending_destruction_.push_back({std::move(wrapper->second), std::move(callback_groups)});
     node_wrappers_.erase(wrapper);
+    destroy_idle_components();
     response->success = true;
+  }
+}
+
+void
+ComponentManager::destroy_idle_components()
+{
+  auto idle = [](const PendingDestruction & pending) {
+      return std::none_of(
+        pending.callback_groups.begin(), pending.callback_groups.end(),
+        [](const auto & group) {return group->is_executing();});
+    };
+  pending_destruction_.erase(
+    std::remove_if(pending_destruction_.begin(), pending_destruction_.end(), idle),
+    pending_destruction_.end());
+
+  if (pending_destruction_.empty()) {
+    if (pending_destruction_timer_) {
+      pending_destruction_timer_->cancel();
+      pending_destruction_timer_.reset();
+    }
+  } else if (!pending_destruction_timer_) {
+    // Default callback group, so it cannot race the services
+    pending_destruction_timer_ = create_wall_timer(
+      std::chrono::milliseconds(10), [this]() {destroy_idle_components();});
   }
 }
 
