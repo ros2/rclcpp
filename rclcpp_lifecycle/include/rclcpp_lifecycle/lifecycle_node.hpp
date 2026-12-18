@@ -134,7 +134,10 @@ public:
   /**
    * \param[in] node_name Name of the node.
    * \param[in] options Additional options to control creation of the node.
-   * \param[in] enable_communication_interface Deciding whether the communication interface of the underlying rcl_lifecycle_node shall be enabled.
+   * \param[in] enable_communication_interface Whether to create the lifecycle services
+   *   (`~/change_state`, `~/get_state`, `~/get_available_states`,
+   *   `~/get_available_transitions` and `~/get_transition_graph`).
+   *   The `~/transition_event` publisher is created either way.
    */
   RCLCPP_LIFECYCLE_PUBLIC
   explicit LifecycleNode(
@@ -147,7 +150,10 @@ public:
    * \param[in] node_name Name of the node.
    * \param[in] namespace_ Namespace of the node.
    * \param[in] options Additional options to control creation of the node.
-   * \param[in] enable_communication_interface Deciding whether the communication interface of the underlying rcl_lifecycle_node shall be enabled.
+   * \param[in] enable_communication_interface Whether to create the lifecycle services
+   *   (`~/change_state`, `~/get_state`, `~/get_available_states`,
+   *   `~/get_available_transitions` and `~/get_transition_graph`).
+   *   The `~/transition_event` publisher is created either way.
    */
   RCLCPP_LIFECYCLE_PUBLIC
   LifecycleNode(
