@@ -219,7 +219,7 @@ The first terminal shows each callback, and the messages published while the nod
 
    [INFO] [<time>] [lifecycle_talker]: Created, state: unconfigured
    [INFO] [<time>] [lifecycle_talker]: on_configure: publisher and timer created
-   [WARN] [<time>] [LifecyclePublisher]: Trying to publish message on the topic '/chatter', but the publisher is not activated
+   [WARN] [<time>] [lifecycle_talker]: Trying to publish message on the topic '/chatter', but the publisher is not activated
    [INFO] [<time>] [lifecycle_talker]: on_activate: publishing
    [INFO] [<time>] [lifecycle_talker]: Publishing: 'Hello 4'
    [INFO] [<time>] [lifecycle_talker]: Publishing: 'Hello 5'
@@ -227,7 +227,7 @@ The first terminal shows each callback, and the messages published while the nod
    [INFO] [<time>] [lifecycle_talker]: Publishing: 'Hello 7'
    [INFO] [<time>] [lifecycle_talker]: Publishing: 'Hello 8'
    [INFO] [<time>] [lifecycle_talker]: on_deactivate: not publishing
-   [WARN] [<time>] [LifecyclePublisher]: Trying to publish message on the topic '/chatter', but the publisher is not activated
+   [WARN] [<time>] [lifecycle_talker]: Trying to publish message on the topic '/chatter', but the publisher is not activated
    [INFO] [<time>] [lifecycle_talker]: on_cleanup: publisher and timer destroyed
    [INFO] [<time>] [lifecycle_talker]: on_shutdown from state unconfigured
    [INFO] [<time>] [rclcpp]: signal_handler(signum=2)

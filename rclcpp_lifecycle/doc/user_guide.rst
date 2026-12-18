@@ -247,12 +247,12 @@ registered entities, so an override must call them:
      return CallbackReturn::SUCCESS;
    }
 
-While a lifecycle publisher is not activated, ``publish()`` drops the message, and logs a warning the first
-time it does so after the publisher was created or deactivated:
+While a lifecycle publisher is not activated, ``publish()`` drops the message, and logs a warning with the
+node's logger the first time it does so after the publisher was created or deactivated:
 
 .. code-block:: text
 
-   [WARN] [<time>] [LifecyclePublisher]: Trying to publish message on the topic '/chatter', but the publisher is not activated
+   [WARN] [<time>] [lifecycle_talker]: Trying to publish message on the topic '/chatter', but the publisher is not activated
 
 ``is_activated()`` tells whether the publisher is active, so the node can skip the work of preparing a
 message.
@@ -577,7 +577,7 @@ The container's output:
    [INFO] [<time>] [ComponentManager]: Found class: rclcpp_components::NodeFactoryTemplate<lifecycle_tutorial::LifecycleComponent>
    [INFO] [<time>] [ComponentManager]: Instantiate class: rclcpp_components::NodeFactoryTemplate<lifecycle_tutorial::LifecycleComponent>
    [INFO] [<time>] [lifecycle_component]: on_configure
-   [WARN] [<time>] [LifecyclePublisher]: Trying to publish message on the topic '/chatter', but the publisher is not activated
+   [WARN] [<time>] [lifecycle_component]: Trying to publish message on the topic '/chatter', but the publisher is not activated
    [INFO] [<time>] [lifecycle_component]: on_activate
 
 and the messages received once the component is active:
