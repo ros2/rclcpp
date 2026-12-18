@@ -27,6 +27,7 @@
 #include "rcl/remap.h"
 #include "rclcpp/event.hpp"
 #include "rclcpp/exceptions.hpp"
+#include "rclcpp/graph_listener.hpp"
 #include "rclcpp/node.hpp"
 #include "rclcpp/node_interfaces/node_base.hpp"
 #include "rclcpp/node_interfaces/node_graph.hpp"
@@ -187,6 +188,28 @@ TEST_F(TestNodeGraph, construct_from_node)
   auto event = node()->get_node_graph_interface()->get_graph_event();
   EXPECT_NE(nullptr, event);
   EXPECT_LE(1u, node_graph()->count_graph_users());
+}
+
+TEST_F(TestNodeGraph, get_graph_event_after_shutdown)
+{
+  // Use a separate context, so the one shared by the other tests is not shut down.
+  auto context = std::make_shared<rclcpp::Context>();
+  context->init(0, nullptr);
+  auto node = std::make_shared<rclcpp::Node>(
+    "graph_event_after_shutdown", rclcpp::NodeOptions().context(context));
+  context->shutdown("test");
+
+  // The graph listener is shut down with the context, so the node cannot be added to it.
+  EXPECT_THROW(
+    node->get_node_graph_interface()->get_graph_event(),
+    rclcpp::graph_listener::GraphListenerShutdownError);
+  // The node is still not added, so the next call tries again and fails the same way.
+  EXPECT_THROW(
+    node->get_node_graph_interface()->get_graph_event(),
+    rclcpp::graph_listener::GraphListenerShutdownError);
+
+  // The node was never added to the graph listener, so destroying it must not fail.
+  EXPECT_NO_THROW(node.reset());
 }
 
 TEST_F(TestNodeGraph, get_topic_names_and_types)
