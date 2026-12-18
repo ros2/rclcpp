@@ -16,6 +16,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <future>
 #include <memory>
@@ -164,7 +165,15 @@ public:
   explicit PublisherBase(rclcpp::QoS qos = rclcpp::QoS(10))
   : qos_profile(qos),
     topic_name("topic")
-  {}
+  {
+    // Initialize a mock GID with unique data based on this pointer
+    gid_.implementation_identifier = "mock_rmw";
+    auto ptr_value = reinterpret_cast<std::uintptr_t>(this);
+    for (size_t i = 0; i < RMW_GID_STORAGE_SIZE; ++i) {
+      gid_.data[i] = (i < sizeof(ptr_value)) ?
+        static_cast<uint8_t>((ptr_value >> (i * 8)) & 0xFF) : 0;
+    }
+  }
 
   virtual ~PublisherBase()
   {}
@@ -194,24 +203,29 @@ public:
     return qos_profile.durability() == rclcpp::DurabilityPolicy::TransientLocal;
   }
 
+  const rmw_gid_t &
+  get_gid() const
+  {
+    return gid_;
+  }
+
   bool
   operator==(const rmw_gid_t & gid) const
   {
-    (void)gid;
-    return false;
+    return std::memcmp(gid.data, gid_.data, RMW_GID_STORAGE_SIZE) == 0;
   }
 
   bool
   operator==(const rmw_gid_t * gid) const
   {
-    (void)gid;
-    return false;
+    return gid != nullptr && *this == *gid;
   }
 
   rclcpp::QoS qos_profile;
   std::string topic_name;
   uint64_t intra_process_publisher_id_;
   IntraProcessManagerWeakPtr weak_ipm_;
+  rmw_gid_t gid_;
 };
 
 struct PublisherBaseForMatchingTest
@@ -548,7 +562,7 @@ TEST(TestIntraProcessManager, releases_matched_publisher_outside_the_lock) {
   bool removed_before_destruction_finished = false;
 
   auto publisher = std::shared_ptr<PublisherT>(
-    new PublisherT("topic", rclcpp::QoS(10)),
+    new PublisherT(rclcpp::QoS(10)),
     [&](PublisherT * released_publisher) {
       // Request the write lock from another thread to keep the regression bounded.
       removal = std::async(std::launch::async, [&] {ipm.remove_publisher(publisher_id);});
