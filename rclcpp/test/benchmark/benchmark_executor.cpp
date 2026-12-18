@@ -815,3 +815,305 @@ BENCHMARK_F(PerformanceTestExecutorSimple, spin_until_future_complete)(benchmark
     }
   }
 }
+
+/// Events that arrive while the executor is spinning. Compared to the benchmarks above, the
+/// events are spread over several callback groups, the callbacks take some time, and the
+/// thread that creates the events sleeps while it waits. This is closer to a real system,
+/// in which the events originate from the middleware or from timers.
+class PerformanceTestExecutorLoad : public PerformanceTest
+{
+public:
+  void SetUp(benchmark::State & st)
+  {
+    rclcpp::init(0, nullptr);
+    node = std::make_shared<rclcpp::Node>("my_node");
+
+    PerformanceTest::SetUp(st);
+  }
+  void TearDown(benchmark::State & st)
+  {
+    PerformanceTest::TearDown(st);
+    node.reset();
+    rclcpp::shutdown();
+  }
+
+  /**
+   * One iteration creates one event in each callback group, and waits until all of them were
+   * executed.
+   *
+   * @param num_groups number of mutually exclusive callback groups, with one waitable each
+   * @param work time that every callback is busy
+   * @param pause time between two iterations, that is not measured. The threads of the
+   *   executor block during the pause, therefore every iteration starts with waking them up.
+   */
+  template<class Executor>
+  void spin_under_load(
+    benchmark::State & st, size_t num_groups, std::chrono::nanoseconds work,
+    std::chrono::nanoseconds pause)
+  {
+    std::mutex mutex;
+    std::condition_variable all_executed;
+    size_t pending = 0;
+    // The waitset based executors may execute the waitable twice for
+    // one trigger, therefore only the first execution is counted.
+    std::vector<bool> expected(num_groups, false);
+
+    std::vector<rclcpp::CallbackGroup::SharedPtr> callback_groups;
+    std::vector<std::shared_ptr<CallbackWaitable>> waitables;
+    for (size_t i = 0; i < num_groups; i++) {
+      callback_groups.push_back(
+        node->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive));
+      waitables.push_back(std::make_shared<CallbackWaitable>());
+      waitables.back()->set_execute_callback_function(
+        [&mutex, &all_executed, &pending, &expected, work, i]() {
+          const auto end = std::chrono::steady_clock::now() + work;
+          while (std::chrono::steady_clock::now() < end) {
+          }
+          bool done = false;
+          {
+            std::lock_guard<std::mutex> lk(mutex);
+            if (expected[i]) {
+              expected[i] = false;
+              done = --pending == 0;
+            }
+          }
+          if (done) {
+            all_executed.notify_one();
+          }
+        });
+      node->get_node_waitables_interface()->add_waitable(
+        waitables.back(), callback_groups.back());
+    }
+
+    Executor executor;
+    executor.add_node(node);
+    std::thread spin_thread([&executor]() {executor.spin();});
+    while (!executor.is_spinning()) {
+      std::this_thread::sleep_for(1ms);
+    }
+
+    reset_heap_counters();
+
+    for (auto _ : st) {
+      (void)_;
+      {
+        std::lock_guard<std::mutex> lk(mutex);
+        pending = num_groups;
+        expected.assign(num_groups, true);
+      }
+      for (auto & waitable : waitables) {
+        waitable->trigger();
+      }
+      {
+        std::unique_lock<std::mutex> lk(mutex);
+        if (!all_executed.wait_for(lk, 500ms, [&pending]() {return pending == 0;})) {
+          st.SkipWithError("The events were not executed");
+          break;
+        }
+      }
+      if (pause > 0ns) {
+        st.PauseTiming();
+        std::this_thread::sleep_for(pause);
+        st.ResumeTiming();
+      }
+    }
+
+    executor.cancel();
+    spin_thread.join();
+    for (size_t i = 0; i < num_groups; i++) {
+      node->get_node_waitables_interface()->remove_waitable(waitables[i], callback_groups[i]);
+    }
+  }
+
+  /**
+   * One iteration creates callback groups with one waitable each, at a node that belongs to a
+   * spinning executor. It ends, after the executor executed an event of each of them.
+   */
+  template<class Executor>
+  void add_callback_groups_while_spinning(benchmark::State & st, size_t num_groups)
+  {
+    std::mutex mutex;
+    std::condition_variable all_executed;
+    size_t pending = 0;
+    // see spin_under_load
+    std::vector<bool> expected(num_groups, false);
+
+    Executor executor;
+    executor.add_node(node);
+    std::thread spin_thread([&executor]() {executor.spin();});
+    while (!executor.is_spinning()) {
+      std::this_thread::sleep_for(1ms);
+    }
+
+    reset_heap_counters();
+
+    for (auto _ : st) {
+      (void)_;
+      st.PauseTiming();
+      // a fresh node, as a node never forgets its callback groups
+      auto dynamic_node = std::make_shared<rclcpp::Node>("my_dynamic_node");
+      executor.add_node(dynamic_node);
+      std::vector<rclcpp::CallbackGroup::SharedPtr> callback_groups;
+      std::vector<std::shared_ptr<CallbackWaitable>> waitables;
+      callback_groups.reserve(num_groups);
+      waitables.reserve(num_groups);
+      {
+        std::lock_guard<std::mutex> lk(mutex);
+        pending = num_groups;
+        expected.assign(num_groups, true);
+      }
+      st.ResumeTiming();
+
+      for (size_t i = 0; i < num_groups; i++) {
+        callback_groups.push_back(
+          dynamic_node->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive));
+        waitables.push_back(std::make_shared<CallbackWaitable>());
+        waitables.back()->set_execute_callback_function(
+          [&mutex, &all_executed, &pending, &expected, i]() {
+            bool done = false;
+            {
+              std::lock_guard<std::mutex> lk(mutex);
+              if (expected[i]) {
+                expected[i] = false;
+                done = --pending == 0;
+              }
+            }
+            if (done) {
+              all_executed.notify_one();
+            }
+          });
+        dynamic_node->get_node_waitables_interface()->add_waitable(
+          waitables.back(), callback_groups.back());
+        waitables.back()->trigger();
+      }
+      bool executed = false;
+      {
+        std::unique_lock<std::mutex> lk(mutex);
+        executed = all_executed.wait_for(lk, 30s, [&pending]() {return pending == 0;});
+      }
+
+      st.PauseTiming();
+      executor.remove_node(dynamic_node);
+      for (size_t i = 0; i < num_groups; i++) {
+        dynamic_node->get_node_waitables_interface()->remove_waitable(
+          waitables[i], callback_groups[i]);
+      }
+      st.ResumeTiming();
+
+      if (!executed) {
+        st.SkipWithError("The events of the new callback groups were not executed");
+        break;
+      }
+    }
+
+    executor.cancel();
+    spin_thread.join();
+  }
+
+  rclcpp::Node::SharedPtr node;
+};
+
+// The number of iterations is fixed for the benchmarks with a pause, and for the ones that
+// add callback groups, as most of their runtime is not measured.
+
+// a single source of events, with enough time in between for the executor to fall asleep
+BENCHMARK_DEFINE_F(PerformanceTestExecutorLoad,
+  single_thread_executor_one_group_sporadic)(benchmark::State & st)
+{
+  spin_under_load<rclcpp::executors::SingleThreadedExecutor>(st, 1, 0us, 50us);
+}
+BENCHMARK_REGISTER_F(PerformanceTestExecutorLoad,
+  single_thread_executor_one_group_sporadic)->Iterations(10000);
+
+BENCHMARK_DEFINE_F(PerformanceTestExecutorLoad,
+  multi_thread_executor_one_group_sporadic)(benchmark::State & st)
+{
+  spin_under_load<rclcpp::executors::MultiThreadedExecutor>(st, 1, 0us, 50us);
+}
+BENCHMARK_REGISTER_F(PerformanceTestExecutorLoad,
+  multi_thread_executor_one_group_sporadic)->Iterations(10000);
+
+BENCHMARK_DEFINE_F(PerformanceTestExecutorLoad,
+  cbg_executor_one_group_sporadic)(benchmark::State & st)
+{
+  spin_under_load<rclcpp::executors::EventsCBGExecutor>(st, 1, 0us, 50us);
+}
+BENCHMARK_REGISTER_F(PerformanceTestExecutorLoad,
+  cbg_executor_one_group_sporadic)->Iterations(10000);
+
+// several callback groups get work at the same time, e.g. synchronized sensors
+BENCHMARK_DEFINE_F(PerformanceTestExecutorLoad,
+  single_thread_executor_four_groups_sporadic)(benchmark::State & st)
+{
+  spin_under_load<rclcpp::executors::SingleThreadedExecutor>(st, 4, 10us, 50us);
+}
+BENCHMARK_REGISTER_F(PerformanceTestExecutorLoad,
+  single_thread_executor_four_groups_sporadic)->Iterations(10000);
+
+BENCHMARK_DEFINE_F(PerformanceTestExecutorLoad,
+  multi_thread_executor_four_groups_sporadic)(benchmark::State & st)
+{
+  spin_under_load<rclcpp::executors::MultiThreadedExecutor>(st, 4, 10us, 50us);
+}
+BENCHMARK_REGISTER_F(PerformanceTestExecutorLoad,
+  multi_thread_executor_four_groups_sporadic)->Iterations(10000);
+
+BENCHMARK_DEFINE_F(PerformanceTestExecutorLoad,
+  cbg_executor_four_groups_sporadic)(benchmark::State & st)
+{
+  spin_under_load<rclcpp::executors::EventsCBGExecutor>(st, 4, 10us, 50us);
+}
+BENCHMARK_REGISTER_F(PerformanceTestExecutorLoad,
+  cbg_executor_four_groups_sporadic)->Iterations(10000);
+
+// the same without a pause, the executor is permanently busy
+BENCHMARK_F(
+  PerformanceTestExecutorLoad,
+  single_thread_executor_four_groups_continuous)(benchmark::State & st)
+{
+  spin_under_load<rclcpp::executors::SingleThreadedExecutor>(st, 4, 10us, 0us);
+}
+
+BENCHMARK_F(
+  PerformanceTestExecutorLoad, multi_thread_executor_four_groups_continuous)(benchmark::State & st)
+{
+  spin_under_load<rclcpp::executors::MultiThreadedExecutor>(st, 4, 10us, 0us);
+}
+
+BENCHMARK_F(
+  PerformanceTestExecutorLoad, cbg_executor_four_groups_continuous)(benchmark::State & st)
+{
+  spin_under_load<rclcpp::executors::EventsCBGExecutor>(st, 4, 10us, 0us);
+}
+
+BENCHMARK_DEFINE_F(PerformanceTestExecutorLoad,
+  single_thread_executor_add_100_callback_groups)(benchmark::State & st)
+{
+  add_callback_groups_while_spinning<rclcpp::executors::SingleThreadedExecutor>(st, 100);
+}
+BENCHMARK_REGISTER_F(PerformanceTestExecutorLoad,
+  single_thread_executor_add_100_callback_groups)->Iterations(50);
+
+BENCHMARK_DEFINE_F(PerformanceTestExecutorLoad,
+  multi_thread_executor_add_100_callback_groups)(benchmark::State & st)
+{
+  add_callback_groups_while_spinning<rclcpp::executors::MultiThreadedExecutor>(st, 100);
+}
+BENCHMARK_REGISTER_F(PerformanceTestExecutorLoad,
+  multi_thread_executor_add_100_callback_groups)->Iterations(50);
+
+BENCHMARK_DEFINE_F(PerformanceTestExecutorLoad,
+  cbg_executor_add_100_callback_groups)(benchmark::State & st)
+{
+  add_callback_groups_while_spinning<rclcpp::executors::EventsCBGExecutor>(st, 100);
+}
+BENCHMARK_REGISTER_F(PerformanceTestExecutorLoad,
+  cbg_executor_add_100_callback_groups)->Iterations(50);
+
+BENCHMARK_DEFINE_F(PerformanceTestExecutorLoad,
+  cbg_executor_add_1000_callback_groups)(benchmark::State & st)
+{
+  add_callback_groups_while_spinning<rclcpp::executors::EventsCBGExecutor>(st, 1000);
+}
+BENCHMARK_REGISTER_F(PerformanceTestExecutorLoad,
+  cbg_executor_add_1000_callback_groups)->Iterations(5);
