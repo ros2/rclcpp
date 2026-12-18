@@ -38,6 +38,7 @@
 #include "rclcpp/node_interfaces/node_topics.hpp"
 #include "rclcpp/node_interfaces/node_type_descriptions.hpp"
 #include "rclcpp/node_interfaces/node_waitables.hpp"
+#include "rclcpp/node_interfaces/shared_node_time_source.hpp"
 #include "rclcpp/qos_overriding_options.hpp"
 
 #include "rmw/validate_namespace.h"
@@ -211,17 +212,24 @@ Node::Node(
       options.allow_undeclared_parameters(),
       options.automatically_declare_parameters_from_overrides()
     )),
-  node_time_source_(new rclcpp::node_interfaces::NodeTimeSource(
-      node_base_,
-      node_topics_,
-      node_graph_,
-      node_services_,
-      node_logging_,
-      node_clock_,
-      node_parameters_,
-      options.clock_qos(),
-      options.use_clock_thread()
-    )),
+  node_time_source_(
+    options.time_source() ?
+    rclcpp::node_interfaces::NodeTimeSourceInterface::SharedPtr(
+      std::make_shared<rclcpp::node_interfaces::SharedNodeTimeSource>(
+        options.time_source(),
+        node_clock_,
+        node_parameters_)) :
+    rclcpp::node_interfaces::NodeTimeSourceInterface::SharedPtr(
+      std::make_shared<rclcpp::node_interfaces::NodeTimeSource>(
+        node_base_,
+        node_topics_,
+        node_graph_,
+        node_services_,
+        node_logging_,
+        node_clock_,
+        node_parameters_,
+        options.clock_qos(),
+        options.use_clock_thread()))),
   node_type_descriptions_(new rclcpp::node_interfaces::NodeTypeDescriptions(
       node_base_,
       node_logging_,
@@ -229,7 +237,14 @@ Node::Node(
       node_services_
     )),
   node_waitables_(new rclcpp::node_interfaces::NodeWaitables(node_base_.get())),
-  node_options_(options),
+  // Keep the shared time source in the stored options rather than the one it was taken from,
+  // which may belong to another node sharing it and would keep that node's clock attached.
+  node_options_(
+    options.time_source() ?
+    rclcpp::NodeOptions(options).time_source(
+      std::static_pointer_cast<rclcpp::node_interfaces::SharedNodeTimeSource>(
+        node_time_source_)->get_shared_time_source()) :
+    options),
   sub_namespace_(""),
   effective_namespace_(create_effective_namespace(this->get_namespace(), sub_namespace_))
 {
