@@ -102,7 +102,9 @@ ComponentManager::get_component_resources(
 {
   auto result = ament_index_cpp::get_resource(resource_index, package_name);
   if (result.resourcePath == std::nullopt) {
-    throw ComponentManagerException("Could not find requested resource in ament index");
+    throw ComponentManagerException(
+            "Could not find requested resource in ament index: package '" + package_name +
+            "' has no '" + resource_index + "' resource");
   }
 
   std::vector<ComponentResource> resources;
@@ -284,6 +286,8 @@ ComponentManager::on_load_node(
 {
   try {
     auto resources = get_component_resources(request->package_name);
+    // Library of the last resource with the requested plugin name, if any
+    std::string library_without_class;
 
     for (const auto & resource : resources) {
       if (resource.first != request->plugin_name) {
@@ -292,6 +296,7 @@ ComponentManager::on_load_node(
       auto factory = create_component_factory(resource);
 
       if (factory == nullptr) {
+        library_without_class = resource.second;
         continue;
       }
 
@@ -330,11 +335,20 @@ ComponentManager::on_load_node(
       response->success = true;
       return;
     }
-    RCLCPP_ERROR(
-      get_logger(), "Failed to find class with the requested plugin name '%s' in "
-      "the loaded library",
-      request->plugin_name.c_str());
-    response->error_message = "Failed to find class with the requested plugin name.";
+    std::string error_message =
+      "Failed to find class with the requested plugin name '" + request->plugin_name + "': ";
+    if (library_without_class.empty()) {
+      error_message += "package '" + request->package_name + "' doesn't register it. "
+        "Registered plugin names: ";
+      for (size_t i = 0; i < resources.size(); ++i) {
+        error_message += (i == 0 ? "" : ", ") + resources[i].first;
+      }
+    } else {
+      error_message += "library '" + library_without_class + "' doesn't export it. Is "
+        "RCLCPP_COMPONENTS_REGISTER_NODE(" + request->plugin_name + ") missing?";
+    }
+    RCLCPP_ERROR(get_logger(), "%s", error_message.c_str());
+    response->error_message = error_message;
     response->success = false;
   } catch (const ComponentManagerException & ex) {
     RCLCPP_ERROR(get_logger(), "%s", ex.what());

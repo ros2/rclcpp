@@ -436,8 +436,8 @@ for ``LoadComposableNodes`` and the XML and YAML forms.
 Troubleshooting
 ---------------
 
-The container logs the reason when a component can't be loaded, and
-``ros2 component load`` prints a shorter message and exits with 1.
+When a component can't be loaded, the container logs the reason, and
+``ros2 component load`` prints it and exits with 1.
 
 Class not exported
 ~~~~~~~~~~~~~~~~~~
@@ -449,15 +449,27 @@ isn't in it:
 .. code-block:: console
 
    $ ros2 component load /ComponentManager comp_options comp_options::Forgotten
-   Failed to load component: Failed to find class with the requested plugin name.
+   Failed to load component: Failed to find class with the requested plugin name 'comp_options::forgotten': library '~/ws/install/comp_options/lib/libgreeter_component.so' doesn't export it. is rclcpp_components_register_node(comp_options::forgotten) missing?
+
+``ros2 component load`` lower-cases the message; the container log has it as
+it was sent:
 
 .. code-block:: text
 
-   [ERROR] [1797592973.294384188] [ComponentManager]: Failed to find class with the requested plugin name 'comp_options::Forgotten' in the loaded library
+   [ERROR] [1797628839.190304986] [ComponentManager]: Failed to find class with the requested plugin name 'comp_options::Forgotten': library '~/ws/install/comp_options/lib/libgreeter_component.so' doesn't export it. Is RCLCPP_COMPONENTS_REGISTER_NODE(comp_options::Forgotten) missing?
 
-A misspelled class name (``comp_options::Greter``) or the wrong package gives
-exactly the same messages. Check the registered names with
-``ros2 component types``, and that the class is exported.
+Unknown plugin name
+~~~~~~~~~~~~~~~~~~~
+
+A misspelled class name, or the right class in the wrong package, lists the
+names the package registers:
+
+.. code-block:: text
+
+   [ERROR] [1797628840.566862261] [ComponentManager]: Failed to find class with the requested plugin name 'comp_options::Greter': package 'comp_options' doesn't register it. Registered plugin names: comp_options::Greeter, comp_options::Forgotten
+   [ERROR] [1797628841.913066781] [ComponentManager]: Failed to find class with the requested plugin name 'comp_options::Greeter': package 'comp_tutorial' doesn't register it. Registered plugin names: comp_tutorial::Talker, comp_tutorial::Listener
+
+``ros2 component types`` shows the same names for every package.
 
 Library not installed
 ~~~~~~~~~~~~~~~~~~~~~
@@ -475,7 +487,10 @@ Package without components
 .. code-block:: console
 
    $ ros2 component load /ComponentManager no_such_package no_such_package::Node
-   Failed to load component: Could not find requested resource in ament index
+   Failed to load component: Could not find requested resource in ament index: package 'no_such_package' has no 'rclcpp_components' resource
+
+The package isn't installed, its workspace isn't sourced, or it registers no
+components.
 
 Wrong container name
 ~~~~~~~~~~~~~~~~~~~~
