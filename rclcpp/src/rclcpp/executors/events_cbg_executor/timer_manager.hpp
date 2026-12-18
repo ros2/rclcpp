@@ -176,12 +176,25 @@ public:
       trigger_thread.join();
     }
 
+    // Clear the on reset callbacks without holding our mutex: TimerBase::reset() holds the
+    // timer's callback mutex, which clear_on_reset_callback() takes, while it calls the on
+    // reset callback, which takes our mutex.
+    std::vector<rclcpp::TimerBase::SharedPtr> timers;
+    {
+      std::scoped_lock l(mutex);
+      for (auto & [id, tData] : all_timers) {
+        if (auto timer = tData->timer_ref.lock()) {
+          timers.push_back(std::move(timer));
+        }
+      }
+    }
+    for (auto & timer : timers) {
+      timer->clear_on_reset_callback();
+    }
+
     std::scoped_lock l(mutex);
 
     for (auto & [id, tData] : all_timers) {
-      if (auto shrPtr = tData->timer_ref.lock()) {
-        shrPtr->clear_on_reset_callback();
-      }
       clear_on_schedule_change_callback(*tData);
     }
 
@@ -220,11 +233,12 @@ public:
       return;
     }
 
-    std::scoped_lock l(mutex);
-
-    // clear the timer under lock, as the underlying rcl function
-    // is not thread safe
+    // Not under our mutex: TimerBase::reset() holds the timer's callback mutex, which
+    // clear_on_reset_callback() takes, while it calls the on reset callback, which takes
+    // our mutex. clear_on_reset_callback() is serialized with reset() by the callback mutex.
     timer->clear_on_reset_callback();
+
+    std::scoped_lock l(mutex);
 
     auto it = std::find_if(
       all_timers.begin(), all_timers.end(),
