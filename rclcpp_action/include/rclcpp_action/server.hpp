@@ -23,6 +23,7 @@
 #include <utility>
 #include <vector>
 
+#include "action_msgs/msg/goal_info.hpp"
 #include "action_msgs/srv/cancel_goal.hpp"
 #include "rcl/event_callback.h"
 #include "rcl_action/action_server.h"
@@ -282,6 +283,15 @@ protected:
   virtual
   std::shared_ptr<void>
   create_result_response(decltype(action_msgs::msg::GoalStatus::status) status) = 0;
+
+  /// Set the time a goal was accepted in the goal response message, before it is sent.
+  /// \internal
+  RCLCPP_ACTION_PUBLIC
+  virtual
+  void
+  set_goal_response_stamp(
+    std::shared_ptr<void> goal_response_message,
+    const decltype(action_msgs::msg::GoalInfo::stamp) & stamp) = 0;
 
   /// \internal
   RCLCPP_ACTION_PUBLIC
@@ -610,6 +620,17 @@ protected:
     result->status = status;
     return std::static_pointer_cast<void>(result);
   }
+  /// \internal
+  void
+  set_goal_response_stamp(
+    std::shared_ptr<void> goal_response_message,
+    const decltype(action_msgs::msg::GoalInfo::stamp) & stamp) override
+  {
+    auto response = std::static_pointer_cast<
+      typename ActionT::Impl::SendGoalService::Response>(goal_response_message);
+    response->stamp = stamp;
+  }
+
 
   // End API for communication between ServerBase and Server<>
   // ---------------------------------------------------------
