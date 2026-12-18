@@ -14,7 +14,8 @@ on docs.ros.org builds a similar example step by step, and
 `Creating an action
 <https://docs.ros.org/en/rolling/ROS-Framework/interfaces/actions/Working-with-actions/Creating-an-Action.html>`__
 explains how to define your own action type.
-This page is a short, complete example; the :doc:`guide` explains each part in more detail.
+This page walks through a server and a client from ``ros2/examples``; the :doc:`guide` explains each part in more
+detail.
 
 .. contents:: On this page
    :local:
@@ -41,10 +42,25 @@ For an action called ``fibonacci``, these are the real names and types:
    /fibonacci/_action/feedback [example_interfaces/action/Fibonacci_FeedbackMessage]
    /fibonacci/_action/status [action_msgs/msg/GoalStatusArray]
 
-The example package
--------------------
+The examples
+------------
 
-The example uses the ``Fibonacci`` action from ``example_interfaces``.
+These pages use the action server and client of the
+`ros2/examples <https://github.com/ros2/examples/tree/rolling/rclcpp/actions>`__ repository:
+
+* ``examples_rclcpp_minimal_action_server``
+  (`source <https://github.com/ros2/examples/tree/rolling/rclcpp/actions/minimal_action_server>`__)
+* ``examples_rclcpp_minimal_action_client``
+  (`source <https://github.com/ros2/examples/tree/rolling/rclcpp/actions/minimal_action_client>`__)
+
+They are part of a ROS 2 desktop install.
+On their own, install them with:
+
+.. code-block:: console
+
+   $ sudo apt install ros-rolling-examples-rclcpp-minimal-action-server ros-rolling-examples-rclcpp-minimal-action-client
+
+They use the ``Fibonacci`` action from ``example_interfaces``.
 The goal is the number of Fibonacci numbers to compute after the first one, and the feedback and the result are
 the sequence so far:
 
@@ -59,92 +75,142 @@ the sequence so far:
    # Feedback
    int32[] sequence
 
-Create an ``ament_cmake`` package (here ``fibonacci_action_cpp``) with this ``package.xml``:
-
-.. literalinclude:: examples/fibonacci_action_cpp/package.xml
-   :language: xml
-
-and this ``CMakeLists.txt``.
-Link your programs to ``rclcpp_action::rclcpp_action``:
-
-.. literalinclude:: examples/fibonacci_action_cpp/CMakeLists.txt
-   :language: cmake
-
-The ``foreach`` builds the four programs used in these pages.
-For this page you only need ``fibonacci_server`` and ``fibonacci_client``.
+The parts below come from their ``member_functions.cpp`` files.
 
 The server
 ----------
 
-``rclcpp_action::create_server()`` takes the action name and three callbacks:
+``rclcpp_action::create_server()`` takes the node interfaces (or the node itself), the action name and three
+callbacks:
+
+.. code-block:: cpp
+
+   this->action_server_ = rclcpp_action::create_server<Fibonacci>(
+     this->get_node_base_interface(),
+     this->get_node_clock_interface(),
+     this->get_node_logging_interface(),
+     this->get_node_waitables_interface(),
+     "fibonacci",
+     std::bind(&MinimalActionServer::handle_goal, this, _1, _2),
+     std::bind(&MinimalActionServer::handle_cancel, this, _1),
+     std::bind(&MinimalActionServer::handle_accepted, this, _1));
 
 * ``handle_goal`` decides whether to accept a new goal.
 * ``handle_cancel`` decides whether to try to cancel a goal.
 * ``handle_accepted`` receives the goal handle of an accepted goal, and starts the work.
 
 All three run in the executor, so they must return quickly.
-The server below runs each goal in its own thread, publishes feedback after every new number,
-and ends the goal with ``succeed()``, ``abort()`` or ``canceled()``.
-Save it as ``src/fibonacci_server.cpp``:
+That's why ``handle_accepted`` runs the goal in a new thread:
 
-.. literalinclude:: examples/fibonacci_action_cpp/src/fibonacci_server.cpp
-   :language: cpp
-   :start-at: #include <chrono>
+.. code-block:: cpp
 
-The ``period_ms``, ``blocking`` and ``introspection`` parameters are used in the :doc:`guide`.
+   void handle_accepted(const std::shared_ptr<GoalHandleFibonacci> goal_handle)
+   {
+     using namespace std::placeholders;
+     // this needs to return quickly to avoid blocking the executor, so spin up a new thread
+     std::thread{std::bind(&MinimalActionServer::execute, this, _1), goal_handle}.detach();
+   }
+
+``execute`` computes one number per second, publishes feedback after each one, and ends the goal with
+``succeed()``, or with ``canceled()`` if a cancel request was accepted:
+
+.. code-block:: cpp
+
+   for (int i = 1; (i < goal->order) && rclcpp::ok(); ++i) {
+     // Check if there is a cancel request
+     if (goal_handle->is_canceling()) {
+       result->sequence = sequence;
+       goal_handle->canceled(result);
+       RCLCPP_INFO(this->get_logger(), "Goal Canceled");
+       return;
+     }
+     // Update sequence
+     sequence.push_back(sequence[i] + sequence[i - 1]);
+     // Publish feedback
+     goal_handle->publish_feedback(feedback);
+     RCLCPP_INFO(this->get_logger(), "Publish Feedback");
+
+     loop_rate.sleep();
+   }
+
+   // Check if goal is done
+   if (rclcpp::ok()) {
+     result->sequence = sequence;
+     goal_handle->succeed(result);
+     RCLCPP_INFO(this->get_logger(), "Goal Succeeded");
+   }
 
 The client
 ----------
 
 ``rclcpp_action::create_client()`` creates the client.
-``async_send_goal()`` sends the goal; the ``SendGoalOptions`` callbacks tell you whether the goal was accepted,
-give you each feedback message, and give you the result.
-Save it as ``src/fibonacci_client.cpp``:
+``wait_for_action_server()`` waits until the server is available, and ``async_send_goal()`` sends the goal.
+The ``SendGoalOptions`` callbacks tell you whether the goal was accepted, give you each feedback message, and give
+you the result:
 
-.. literalinclude:: examples/fibonacci_action_cpp/src/fibonacci_client.cpp
-   :language: cpp
-   :start-at: #include <chrono>
+.. code-block:: cpp
 
-Build and run
--------------
+   auto send_goal_options = rclcpp_action::Client<Fibonacci>::SendGoalOptions();
+   send_goal_options.goal_response_callback =
+     std::bind(&MinimalActionClient::goal_response_callback, this, _1);
+   send_goal_options.feedback_callback =
+     std::bind(&MinimalActionClient::feedback_callback, this, _1, _2);
+   send_goal_options.result_callback =
+     std::bind(&MinimalActionClient::result_callback, this, _1);
+   auto goal_handle_future = this->client_ptr_->async_send_goal(goal_msg, send_goal_options);
 
-Build the package and source the workspace:
+The goal response callback gets ``nullptr`` if the server rejected the goal:
 
-.. code-block:: console
+.. code-block:: cpp
 
-   $ colcon build --packages-select fibonacci_action_cpp
-   $ source install/setup.bash
+   void goal_response_callback(GoalHandleFibonacci::SharedPtr goal_handle)
+   {
+     if (!goal_handle) {
+       RCLCPP_ERROR(this->get_logger(), "Goal was rejected by server");
+     } else {
+       RCLCPP_INFO(this->get_logger(), "Goal accepted by server, waiting for result");
+     }
+   }
+
+Run them
+--------
 
 Start the server in one terminal:
 
 .. code-block:: console
 
-   $ ros2 run fibonacci_action_cpp fibonacci_server
+   $ ros2 run examples_rclcpp_minimal_action_server action_server_member_functions
 
-and send a goal from another terminal:
+and the client, which sends a goal with ``order`` 10, in another terminal:
 
 .. code-block:: console
 
-   $ ros2 run fibonacci_action_cpp fibonacci_client --ros-args -p order:=5
-   [INFO] [fibonacci_client]: Sending goal: order 5
-   [INFO] [fibonacci_client]: Goal accepted, waiting for the result
-   [INFO] [fibonacci_client]: Feedback: 0 1 1
-   [INFO] [fibonacci_client]: Feedback: 0 1 1 2
-   [INFO] [fibonacci_client]: Feedback: 0 1 1 2 3
-   [INFO] [fibonacci_client]: Feedback: 0 1 1 2 3 5
-   [INFO] [fibonacci_client]: Succeeded: 0 1 1 2 3 5
+   $ ros2 run examples_rclcpp_minimal_action_client action_client_member_functions
+   [INFO] [minimal_action_client]: Sending goal
+   [INFO] [minimal_action_client]: Goal accepted by server, waiting for result
+   [INFO] [minimal_action_client]: Next number in sequence received: 1
+   [INFO] [minimal_action_client]: Next number in sequence received: 2
+   [INFO] [minimal_action_client]: Next number in sequence received: 3
+   ...
+   [INFO] [minimal_action_client]: Next number in sequence received: 55
+   [INFO] [minimal_action_client]: Result received
+   [INFO] [minimal_action_client]: 0
+   [INFO] [minimal_action_client]: 1
+   [INFO] [minimal_action_client]: 1
+   ...
+   [INFO] [minimal_action_client]: 55
 
 The server terminal shows:
 
 .. code-block:: text
 
-   [INFO] [fibonacci_server]: Goal request f0100694-a8fe-e107-9ba1-db6bb00870e1: order 5
-   [INFO] [fibonacci_server]: Feedback: 3 numbers
-   [INFO] [fibonacci_server]: Feedback: 4 numbers
-   [INFO] [fibonacci_server]: Feedback: 5 numbers
-   [INFO] [fibonacci_server]: Feedback: 6 numbers
-   [INFO] [fibonacci_server]: Goal succeeded
+   [INFO] [minimal_action_server]: Received goal request with order 10
+   [INFO] [minimal_action_server]: Executing goal
+   [INFO] [minimal_action_server]: Publish Feedback
+   ...
+   [INFO] [minimal_action_server]: Goal Succeeded
 
+Some lines are left out (``...``).
 The outputs in these pages were recorded with
 ``RCUTILS_CONSOLE_OUTPUT_FORMAT="[{severity}] [{name}]: {message}"`` to leave out the time stamps.
 Stop the server with :kbd:`Ctrl+C`.
@@ -164,13 +230,13 @@ client:
    Type: example_interfaces/action/Fibonacci
    Action clients: 0
    Action servers: 1
-       /fibonacci_server
+       /minimal_action_server
    $ ros2 action send_goal /fibonacci example_interfaces/action/Fibonacci '{order: 4}' --feedback
    Waiting for an action server to become available...
    Sending goal:
         order: 4
 
-   Goal accepted with ID: f6badc8abd6e45119055bb38bccebf7c
+   Goal accepted with ID: 9137473e57004f2c8934379550c36620
 
    Feedback:
        sequence:
@@ -194,6 +260,38 @@ client:
 See `Understanding actions
 <https://docs.ros.org/en/rolling/ROS-Framework/interfaces/actions/Working-with-actions/Understanding-ROS2-Actions/Understanding-ROS2-Actions.html>`__
 for more about these commands.
+
+.. _own-package:
+
+Your own package
+----------------
+
+To write your own server or client, add ``rclcpp_action`` and the package of your action type to
+``package.xml``:
+
+.. code-block:: xml
+
+   <depend>example_interfaces</depend>
+   <depend>rclcpp</depend>
+   <depend>rclcpp_action</depend>
+
+and link your programs to ``rclcpp_action::rclcpp_action`` in ``CMakeLists.txt``:
+
+.. code-block:: cmake
+
+   find_package(example_interfaces REQUIRED)
+   find_package(rclcpp REQUIRED)
+   find_package(rclcpp_action REQUIRED)
+
+   add_executable(action_server_member_functions member_functions.cpp)
+   target_link_libraries(action_server_member_functions PRIVATE
+     example_interfaces::example_interfaces
+     rclcpp::rclcpp
+     rclcpp_action::rclcpp_action)
+
+The `action server and client tutorial
+<https://docs.ros.org/en/rolling/ROS-Framework/interfaces/actions/Working-with-actions/Writing-an-Action-Server-Client/Cpp.html>`__
+on docs.ros.org goes through it step by step.
 
 Next steps
 ----------
