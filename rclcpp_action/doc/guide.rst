@@ -191,6 +191,8 @@ response:
 * ``async_cancel_goal(goal_handle)``: one goal.
 * ``async_cancel_all_goals()``: every goal of the action, including goals sent by other clients.
 * ``async_cancel_goals_before(stamp)``: every goal accepted at or before a time.
+  ``ClientGoalHandle::get_goal_stamp()`` gives the time the server accepted a goal, so
+  ``async_cancel_goals_before(goal_handle->get_goal_stamp())`` cancels that goal and every older one.
 
 The response's ``goals_canceling`` lists the goals whose cancel request the server accepted.
 

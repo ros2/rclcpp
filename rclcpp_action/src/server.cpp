@@ -410,34 +410,15 @@ ServerBase::execute_goal_request_received(
 
   // Call user's callback, getting the user's response and a ros message to send back
   auto response_pair = call_handle_goal_callback(uuid, message);
-
-  {
-    std::lock_guard<std::recursive_mutex> lock(pimpl_->action_server_reentrant_mutex_);
-    ret = rcl_action_send_goal_response(
-      pimpl_->action_server_.get(),
-      &request_header,
-      response_pair.second.get());
-  }
-
-  if (RCL_RET_OK != ret) {
-    if (ret == RCL_RET_TIMEOUT) {
-      RCLCPP_WARN(
-        pimpl_->logger_,
-        "Failed to send goal response %s (timeout): %s",
-        to_string(uuid).c_str(), rcl_get_error_string().str);
-      rcl_reset_error();
-      return;
-    } else {
-      rclcpp::exceptions::throw_from_rcl_error(ret);
-    }
-  }
-
   const auto status = response_pair.first;
+  const bool accepted =
+    GoalResponse::ACCEPT_AND_EXECUTE == status || GoalResponse::ACCEPT_AND_DEFER == status;
 
-  // if goal is accepted, create a goal handle, and store it
-  if (GoalResponse::ACCEPT_AND_EXECUTE == status || GoalResponse::ACCEPT_AND_DEFER == status) {
+  // Accept the goal before sending the response, so the response carries the time the goal was
+  // accepted (rcl_action stamps the goal when it accepts it). Rejected goals keep a zero stamp.
+  std::shared_ptr<rcl_action_goal_handle_t> handle;
+  if (accepted) {
     RCLCPP_DEBUG(pimpl_->logger_, "Accepted goal %s", to_string(uuid).c_str());
-    // rcl_action will set time stamp
     auto deleter = [](rcl_action_goal_handle_t * ptr)
       {
         if (nullptr != ptr) {
@@ -461,10 +442,68 @@ ServerBase::execute_goal_request_received(
       throw std::runtime_error("Failed to accept new goal\n");
     }
 
-    std::shared_ptr<rcl_action_goal_handle_t> handle(new rcl_action_goal_handle_t, deleter);
+    handle.reset(new rcl_action_goal_handle_t, deleter);
     // Copy out goal handle since action server storage disappears when it is fini'd
     *handle = *rcl_handle;
 
+    rcl_action_goal_info_t accepted_info = rcl_action_get_zero_initialized_goal_info();
+    ret = rcl_action_goal_handle_get_info(handle.get(), &accepted_info);
+    if (RCL_RET_OK != ret) {
+      rclcpp::exceptions::throw_from_rcl_error(ret);
+    }
+    decltype(action_msgs::msg::GoalInfo::stamp) stamp;
+    stamp.sec = accepted_info.stamp.sec;
+    stamp.nanosec = accepted_info.stamp.nanosec;
+    set_goal_response_stamp(response_pair.second, stamp);
+  }
+
+  {
+    std::lock_guard<std::recursive_mutex> lock(pimpl_->action_server_reentrant_mutex_);
+    ret = rcl_action_send_goal_response(
+      pimpl_->action_server_.get(),
+      &request_header,
+      response_pair.second.get());
+  }
+
+  if (RCL_RET_OK != ret) {
+    if (ret == RCL_RET_TIMEOUT) {
+      RCLCPP_WARN(
+        pimpl_->logger_,
+        "Failed to send goal response %s (timeout): %s",
+        to_string(uuid).c_str(), rcl_get_error_string().str);
+      rcl_reset_error();
+      if (accepted) {
+        // The goal was accepted to stamp the response, but the client doesn't know about it, so
+        // don't execute it: abort it, and keep it until it expires like any other finished goal.
+        rcl_ret_t abort_ret;
+        {
+          std::lock_guard<std::recursive_mutex> lock(pimpl_->action_server_reentrant_mutex_);
+          abort_ret = rcl_action_update_goal_state(handle.get(), GOAL_EVENT_EXECUTE);
+          if (RCL_RET_OK == abort_ret) {
+            abort_ret = rcl_action_update_goal_state(handle.get(), GOAL_EVENT_ABORT);
+          }
+        }
+        if (RCL_RET_OK != abort_ret) {
+          RCLCPP_DEBUG(
+            pimpl_->logger_, "Failed to abort goal %s: %s",
+            to_string(uuid).c_str(), rcl_get_error_string().str);
+          rcl_reset_error();
+        }
+        {
+          std::lock_guard<std::recursive_mutex> lock(pimpl_->unordered_map_mutex_);
+          pimpl_->goal_handles_[uuid] = handle;
+        }
+        publish_status();
+        notify_goal_terminal_state();
+      }
+      return;
+    } else {
+      rclcpp::exceptions::throw_from_rcl_error(ret);
+    }
+  }
+
+  // if goal is accepted, store its handle
+  if (accepted) {
     {
       std::lock_guard<std::recursive_mutex> lock(pimpl_->unordered_map_mutex_);
       pimpl_->goal_handles_[uuid] = handle;
