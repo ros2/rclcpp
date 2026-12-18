@@ -39,6 +39,8 @@
 #include "rclcpp/subscription_options.hpp"
 #include "rclcpp/utilities.hpp"
 
+#include "rcpputils/compile_warnings.hpp"
+
 #include "../mocking_utils/patch.hpp"
 #include "../utils/rclcpp_gtest_macros.hpp"
 
@@ -676,6 +678,8 @@ TEST_P(TestSubscriptionInvalidIntraprocessQos, test_subscription_throws_intrapro
 /*
    Testing disable and enable callbacks on subscriptions
  */
+// The deprecated API must still work
+RCPPUTILS_DEPRECATION_WARNING_OFF_START
 TEST_F(TestSubscription, disable_enable_callbacks)
 {
   const std::string topic_name = "~/test_disable";
@@ -888,12 +892,14 @@ TEST_F(TestSubscription, disable_enable_event_callbacks)
   EXPECT_EQ(deadline_callback_count, 2 * deadline_step);
   EXPECT_EQ(liveliness_callback_count, 2 * liveliness_step);
 }
+RCPPUTILS_DEPRECATION_WARNING_OFF_STOP
 
 /*
    Testing behavior when the queue size of the subscriber is reached.
    See https://github.com/ros2/rclcpp/issues/421
  */
-TEST_F(TestSubscription, queue_size_behavior) {
+TEST_F(TestSubscription, queue_size_behavior)
+{
   initialize();
   using test_msgs::msg::BasicTypes;
 

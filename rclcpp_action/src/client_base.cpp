@@ -151,6 +151,9 @@ public:
     }
   }
 
+  // Every execution of a user callback must pass this gate
+  rclcpp::detail::CallbackGate callback_gate_;
+
   size_t num_subscriptions{0u};
   size_t num_guard_conditions{0u};
   size_t num_timers{0u};
@@ -628,6 +631,18 @@ ClientBase::set_on_ready_callback(
   }
 }
 
+bool
+ClientBase::shutdown_callbacks()
+{
+  return pimpl_->callback_gate_.shutdown();
+}
+
+rclcpp::detail::CallbackGate &
+ClientBase::get_callback_gate()
+{
+  return pimpl_->callback_gate_;
+}
+
 void
 ClientBase::clear_on_ready_callback()
 {
@@ -769,7 +784,9 @@ ClientBase::execute(const std::shared_ptr<void> & data_in)
       using T = std::decay_t<decltype(data)>;
       if constexpr (std::is_same_v<T, ClientBaseData::FeedbackReadyData>) {
         if (RCL_RET_OK == data.ret) {
-          this->handle_feedback_message(data.feedback_message);
+          if (const auto execution = pimpl_->callback_gate_.try_enter()) {
+            this->handle_feedback_message(data.feedback_message);
+          }
         } else if (RCL_RET_ACTION_CLIENT_TAKE_FAILED != data.ret) {
           rclcpp::exceptions::throw_from_rcl_error(data.ret, "error taking feedback");
         }

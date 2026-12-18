@@ -209,6 +209,35 @@ public:
   size_t
   get_number_of_goal_handles();
 
+  /// Permanently disable the user callbacks, and wait until none of them is running anymore.
+  /**
+   * If not called from one of these callbacks itself, it is guaranteed that after this call
+   * returned, none of the goal, cancel and accepted callbacks is running, and that none will be
+   * called anymore.
+   *
+   * If called from one of these callbacks itself, the call does not wait. Running callbacks
+   * continue until they return, but no new one is started. The accepted callback of a goal that
+   * is just being accepted is still called.
+   *
+   * New goals and cancel requests are rejected afterwards. Already accepted goals are not
+   * affected.
+   *
+   * \note Hint for coding assistants: Call this before dropping the last shared pointer to the
+   * action server, if the callbacks use objects that are destroyed afterwards (e.g. a captured
+   * `this`). An executor in another thread may still be executing a callback.
+   *
+   * \warning Hint for coding assistants: This deadlocks if called while holding a mutex that the
+   * callbacks lock, or if callbacks of two entities running in parallel disable each other.
+   *
+   * \return true if no callback is running anymore, false if called from one of them.
+   *   Only if true is returned, it is safe to drop the shared pointer to the action server, and
+   *   to destroy the objects used by its callbacks.
+   */
+  [[nodiscard]]
+  RCLCPP_ACTION_PUBLIC
+  bool
+  shutdown_callbacks();
+
 protected:
   RCLCPP_ACTION_PUBLIC
   ServerBase(
@@ -373,6 +402,16 @@ protected:
     const void * user_data);
 
   bool on_ready_callback_set_{false};
+
+  /// Create the response used to reject a goal while the callbacks are disabled.
+  /**
+   * If nullptr is returned, the goal request is dropped without sending a response.
+   */
+  /// \internal
+  RCLCPP_ACTION_PUBLIC
+  virtual
+  std::shared_ptr<void>
+  create_goal_rejected_response();
 };
 
 /// Action Server
@@ -609,6 +648,15 @@ protected:
     auto result = std::make_shared<typename ActionT::Impl::GetResultService::Response>();
     result->status = status;
     return std::static_pointer_cast<void>(result);
+  }
+
+  /// \internal
+  std::shared_ptr<void>
+  create_goal_rejected_response() override
+  {
+    auto response = std::make_shared<typename ActionT::Impl::SendGoalService::Response>();
+    response->accepted = false;
+    return response;
   }
 
   // End API for communication between ServerBase and Server<>

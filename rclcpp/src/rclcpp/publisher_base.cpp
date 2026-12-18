@@ -480,3 +480,13 @@ PublisherBase::clear_on_new_qos_event_callback(rcl_publisher_event_type_t event_
 
   event_handlers_[event_type]->clear_on_ready_callback();
 }
+
+bool
+PublisherBase::shutdown_callbacks()
+{
+  bool finished = true;
+  for (const auto & [event_type, handler] : event_handlers_) {
+    finished = handler->shutdown() && finished;
+  }
+  return finished;
+}

@@ -122,15 +122,25 @@ public:
   RCLCPP_PUBLIC
   std::shared_ptr<rclcpp::SerializedMessage> create_serialized_message() override;
 
+  /// \copydoc rclcpp::SubscriptionBase::shutdown_callbacks
+  [[nodiscard]]
+  RCLCPP_PUBLIC
+  bool shutdown_callbacks() override;
+
   /// Disable callbacks from being called
   /**
-    * This method will block, until any subscription's callbacks provided during construction
-    * currently being executed are finished.
+    * If not called from one of the callbacks itself, this method will block, until any
+    * subscription's callbacks provided during construction currently being executed are finished.
+    *
+    * If called from one of the callbacks itself, it does not wait for the calling callback, and
+    * may not wait for others running in parallel. No new callback is started.
+    *
     * \note This method also temporary removes the on new message callback and all
     * on new event callbacks from the rmw layer to prevent them from being called. However, this
     * method will not block and wait until the currently executing on_new_[message]event callbacks
     * are finished.
     */
+  [[deprecated("use shutdown_callbacks() instead")]]
   RCLCPP_PUBLIC
   void disable_callbacks() override;
 
@@ -139,6 +149,7 @@ public:
     * This method is thread safe, and provides a safe way to atomically enable the callbacks
     * in a multithreaded environment.
     */
+  [[deprecated("create a new subscription after shutdown_callbacks() instead")]]
   RCLCPP_PUBLIC
   void enable_callbacks() override;
 

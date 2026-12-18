@@ -196,7 +196,9 @@ public:
         if (!goal_response->accepted) {
           promise->set_value(nullptr);
           if (options.goal_response_callback) {
-            options.goal_response_callback(nullptr);
+            if (const auto execution = this->get_callback_gate().try_enter()) {
+              options.goal_response_callback(nullptr);
+            }
           }
           return;
         }
@@ -226,7 +228,9 @@ public:
         }
         promise->set_value(goal_handle);
         if (options.goal_response_callback) {
-          options.goal_response_callback(goal_handle);
+          if (const auto execution = this->get_callback_gate().try_enter()) {
+            options.goal_response_callback(goal_handle);
+          }
         }
 
         if (options.result_callback) {
@@ -552,7 +556,14 @@ private:
           *wrapped_result.result = result_response->result;
           wrapped_result.goal_id = goal_handle->get_goal_id();
           wrapped_result.code = static_cast<ResultCode>(result_response->status);
-          goal_handle->set_result(wrapped_result);
+          {
+            const auto execution = this->get_callback_gate().try_enter();
+            if (!execution) {
+              // Callbacks are disabled, only set the future
+              goal_handle->set_result_callback(ResultCallback());
+            }
+            goal_handle->set_result(wrapped_result);
+          }
 
           // If feedback message optimization is enabled, remove goal id from feedback subscription
           // content filter
@@ -615,7 +626,9 @@ private:
 
         promise->set_value(cancel_response);
         if (cancel_callback) {
-          cancel_callback(cancel_response);
+          if (const auto execution = this->get_callback_gate().try_enter()) {
+            cancel_callback(cancel_response);
+          }
         }
       });
     return future;

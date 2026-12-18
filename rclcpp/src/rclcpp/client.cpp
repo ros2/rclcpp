@@ -310,3 +310,9 @@ ClientBase::clear_on_new_response_callback()
     on_new_response_callback_ = nullptr;
   }
 }
+
+bool
+ClientBase::shutdown_callbacks()
+{
+  return callback_gate_.shutdown();
+}

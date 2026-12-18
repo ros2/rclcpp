@@ -87,10 +87,20 @@ public:
   void
   execute(const std::shared_ptr<void> & data) override = 0;
 
+  /// Permanently disable all callbacks, and wait until none of them is running anymore.
+  /**
+   * \return true if no callback is running anymore, false if called from one of them.
+   */
+  [[nodiscard]]
+  RCLCPP_PUBLIC
+  virtual
+  bool shutdown_callbacks();
+
   /// Disable callbacks from being called
   /**
    * This function temporary disable on_new_message_callback to prevent it from being called.
    */
+  [[deprecated("use shutdown_callbacks() instead")]]
   RCLCPP_PUBLIC
   virtual
   void disable_callbacks();
@@ -99,6 +109,7 @@ public:
   /**
     * This function enable the on_new_message_callback if it was previously set.
     */
+  [[deprecated("create a new subscription after shutdown_callbacks() instead")]]
   RCLCPP_PUBLIC
   virtual
   void enable_callbacks();
