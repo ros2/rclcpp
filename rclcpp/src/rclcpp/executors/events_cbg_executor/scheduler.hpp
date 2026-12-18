@@ -174,8 +174,8 @@ struct SynchronizeNodeEvent
 {
   rclcpp::node_interfaces::NodeBaseInterface::WeakPtr node;
 
-  // True as long as the event is queued. Must be cleared before looking at the
-  // node, so that changes that happen in the meantime queue a new event.
+  // True as long as the event is queued or waits for its turn. Must be cleared before
+  // looking at the node, so that changes that happen in the meantime queue a new event.
   std::shared_ptr<std::atomic_bool> sync_pending;
 };
 

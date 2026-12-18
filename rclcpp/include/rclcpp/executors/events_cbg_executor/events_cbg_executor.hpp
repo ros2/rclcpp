@@ -531,8 +531,8 @@ protected:
 
     AssociationState state;
 
-    // True if a SynchronizeNodeEvent is queued. Shared with the
-    // callback of the guard condition and with the event.
+    // True if a SynchronizeNodeEvent is queued or waits for its turn.
+    // Shared with the callback of the guard condition and with the event.
     std::shared_ptr<std::atomic_bool> sync_pending;
   };
 

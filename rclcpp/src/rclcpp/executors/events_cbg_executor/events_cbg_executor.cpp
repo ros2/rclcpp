@@ -573,8 +573,6 @@ bool EventsCBGExecutor::handle_add_node_event(
 void EventsCBGExecutor::handle_synchronize_node_event(
   const cbg_executor::SynchronizeNodeEvent & event)
 {
-  event.sync_pending->store(false);
-
   // Declared before the lock, as this may be the last reference to the node
   const auto node = event.node.lock();
   if (!node) {
@@ -582,6 +580,10 @@ void EventsCBGExecutor::handle_synchronize_node_event(
   }
 
   std::scoped_lock l(callback_groups_mutex);
+
+  // Cleared under the lock, so that only one further event can wait behind us. Must
+  // be cleared before the callback groups of the node are read, to not miss a change.
+  event.sync_pending->store(false);
 
   {
     std::lock_guard lock{added_nodes_mutex_};
@@ -603,12 +605,19 @@ void EventsCBGExecutor::handle_synchronize_node_event(
 void EventsCBGExecutor::create_callback_groups_of_node(
   const rclcpp::node_interfaces::NodeBaseInterface::SharedPtr & node)
 {
+  // Only collect the callback groups, as the node is locked while iterating.
+  // Otherwise we would block everybody that creates a callback group meanwhile.
+  std::vector<rclcpp::CallbackGroup::SharedPtr> groups;
   node->for_each_callback_group(
-    [this, &node](const rclcpp::CallbackGroup::SharedPtr & cbg) {
+    [&groups](const rclcpp::CallbackGroup::SharedPtr & cbg) {
       if (cbg->automatically_add_to_executor_with_node()) {
-        create_callback_group_data(cbg, CallbackGroupData::Origin::Node, node);
+        groups.push_back(cbg);
       }
     });
+
+  for (const rclcpp::CallbackGroup::SharedPtr & cbg : groups) {
+    create_callback_group_data(cbg, CallbackGroupData::Origin::Node, node);
+  }
 }
 
 std::shared_future<void> EventsCBGExecutor::queue_finalize_callback_group_event(
