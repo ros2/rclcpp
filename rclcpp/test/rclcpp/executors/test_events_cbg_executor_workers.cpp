@@ -18,6 +18,8 @@
 #include <chrono>
 #include <ctime>
 #include <memory>
+#include <mutex>
+#include <set>
 #include <thread>
 
 #include "rclcpp/rclcpp.hpp"
@@ -102,4 +104,53 @@ TEST_F(TestEventsCBGExecutorWorkers, spin_once_timeout_races_with_wakeup)
   }
   done = true;
   trigger_thread.join();
+}
+
+/// The worker that blocked last is woken up first. With a single callback group only one
+/// worker has work at a time, therefore all callbacks must be executed by the same thread,
+/// even if the executor has several threads. Otherwise the callbacks would wander over
+/// all threads, and each of them would run with cold caches.
+TEST_F(TestEventsCBGExecutorWorkers, single_callback_group_uses_one_thread)
+{
+  std::mutex mutex;
+  std::set<std::thread::id> threads;
+  size_t callback_count = 0;
+  bool record = false;
+
+  // the node has only its default callback group
+  auto timer = node->create_wall_timer(
+    1ms, [&]() {
+      std::lock_guard lk(mutex);
+      if (record) {
+        threads.insert(std::this_thread::get_id());
+        callback_count++;
+      }
+    });
+
+  std::thread spin_thread([this]() {executor->spin();});
+
+  // The workers start in parallel. Until all of them
+  // blocked once, it is not defined which one is used.
+  std::this_thread::sleep_for(200ms);
+  {
+    std::lock_guard lk(mutex);
+    record = true;
+  }
+
+  const auto timeout = std::chrono::steady_clock::now() + 10s;
+  while (std::chrono::steady_clock::now() < timeout) {
+    {
+      std::lock_guard lk(mutex);
+      if (callback_count >= 300) {
+        break;
+      }
+    }
+    std::this_thread::sleep_for(1ms);
+  }
+
+  executor->cancel();
+  spin_thread.join();
+
+  EXPECT_GE(callback_count, 300u);
+  EXPECT_EQ(threads.size(), 1u);
 }
