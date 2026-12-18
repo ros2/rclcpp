@@ -737,7 +737,8 @@ LifecycleNode::add_managed_entity(
 void
 LifecycleNode::add_timer_handle(std::shared_ptr<rclcpp::TimerBase> timer)
 {
-  impl_->add_timer_handle(timer);
+  // Deprecated: timers aren't managed, so there's nothing to do with it.
+  (void)timer;
 }
 
 }  // namespace rclcpp_lifecycle

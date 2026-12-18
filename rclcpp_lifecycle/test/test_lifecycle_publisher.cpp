@@ -57,6 +57,13 @@ public:
   : rclcpp_lifecycle::LifecycleNode(node_name)
   {
     // For coverage this is being added here
+#if !defined(_WIN32)
+# pragma GCC diagnostic push
+# pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#else  // !defined(_WIN32)
+# pragma warning(push)
+# pragma warning(disable: 4996)
+#endif
     switch (timer_type) {
       case TimerType::WALL_TIMER:
         {
@@ -71,6 +78,11 @@ public:
           break;
         }
     }
+#if !defined(_WIN32)
+# pragma GCC diagnostic pop
+#else  // !defined(_WIN32)
+# pragma warning(pop)
+#endif
   }
 };
 

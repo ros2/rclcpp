@@ -103,9 +103,6 @@ public:
   void
   add_managed_entity(std::weak_ptr<rclcpp_lifecycle::ManagedEntityInterface> managed_entity);
 
-  void
-  add_timer_handle(std::shared_ptr<rclcpp::TimerBase> timer);
-
 private:
   RCLCPP_DISABLE_COPY(LifecycleNodeInterfaceImpl)
 
@@ -179,7 +176,6 @@ private:
 
   // to controllable things
   std::vector<std::weak_ptr<rclcpp_lifecycle::ManagedEntityInterface>> weak_managed_entities_;
-  std::vector<std::weak_ptr<rclcpp::TimerBase>> weak_timers_;
 };
 
 }  // namespace rclcpp_lifecycle

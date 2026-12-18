@@ -265,6 +265,7 @@ the publisher.
 To stop that work while the node is inactive, create those entities in ``on_configure`` or ``on_activate``
 and destroy or cancel them in ``on_cleanup`` or ``on_deactivate``, or check the node's state in their
 callbacks.
+The protected ``add_timer_handle()`` doesn't make a timer managed: it has no effect, and it's deprecated.
 
 Your own classes can be managed entities too: derive from
 :cpp:class:`rclcpp_lifecycle::SimpleManagedEntity` and register them with the protected
