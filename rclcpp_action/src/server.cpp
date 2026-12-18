@@ -184,9 +184,39 @@ ServerBase::ServerBase(
   }
 }
 
+namespace
+{
+// Set as the on-ready callback of each entity while the server is destroyed. rcl and the
+// middleware may notify events until the rcl action server is finalized, which happens after the
+// std::function objects of entity_type_to_on_ready_callback_ are destroyed. nullptr isn't used,
+// because rmw_fastrtps calls the service callback without checking it for null.
+void
+ignore_on_ready_event(const void *, size_t)
+{
+}
+}  // namespace
+
 ServerBase::~ServerBase()
 {
   pimpl_->expire_timer_->cancel();
+
+  std::lock_guard<std::recursive_mutex> lock(listener_mutex_);
+  if (on_ready_callback_set_) {
+    for (auto entity_type : {EntityType::GoalService, EntityType::ResultService,
+        EntityType::CancelService, EntityType::Expired})
+    {
+      try {
+        set_on_ready_callback(entity_type, ignore_on_ready_event, nullptr);
+      } catch (const std::exception & exception) {
+        RCLCPP_ERROR(
+          pimpl_->logger_,
+          "Failed to clear the on ready callback in the action server destructor: %s",
+          exception.what());
+      }
+    }
+    on_ready_callback_set_ = false;
+  }
+  entity_type_to_on_ready_callback_.clear();
 }
 
 size_t
