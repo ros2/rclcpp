@@ -1151,6 +1151,15 @@ protected:
   void
   add_managed_entity(std::weak_ptr<rclcpp_lifecycle::ManagedEntityInterface> managed_entity);
 
+  /// Does nothing: timers are not managed by the lifecycle state.
+  /**
+   * \deprecated The timer was stored but never used, so it kept running in every state.
+   *   To stop a timer while the node isn't active, cancel it in on_deactivate() and reset it in
+   *   on_activate(), or create it in on_configure() and destroy it in on_cleanup().
+   */
+  [[deprecated(
+    "add_timer_handle() has no effect, timers aren't managed by the lifecycle state. "
+    "Cancel the timer in on_deactivate() and reset it in on_activate() instead.")]]
   RCLCPP_LIFECYCLE_PUBLIC
   void
   add_timer_handle(std::shared_ptr<rclcpp::TimerBase> timer);

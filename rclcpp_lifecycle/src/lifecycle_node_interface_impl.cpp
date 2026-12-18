@@ -586,13 +586,6 @@ LifecycleNode::LifecycleNodeInterfaceImpl::add_managed_entity(
 }
 
 void
-LifecycleNode::LifecycleNodeInterfaceImpl::add_timer_handle(
-  std::shared_ptr<rclcpp::TimerBase> timer)
-{
-  weak_timers_.push_back(timer);
-}
-
-void
 LifecycleNode::LifecycleNodeInterfaceImpl::on_activate() const
 {
   for (const auto & weak_entity : weak_managed_entities_) {
