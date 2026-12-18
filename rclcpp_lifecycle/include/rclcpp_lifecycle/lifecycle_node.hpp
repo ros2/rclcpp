@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-/** \mainpage rclcpp_lifecycle: Package containing a prototype for lifecycle implementation.
+/** \mainpage rclcpp_lifecycle: Managed (lifecycle) nodes for rclcpp.
  *
  * - Lifecycle states: Define the State class. There are 4 primary states: Unconfigured, Inactive,
  *   Active and Finalized. There are also 6 transition states which are intermediate states during

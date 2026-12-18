@@ -3,7 +3,7 @@
 <package format="2">
   <name>rclcpp_lifecycle</name>
   <version>33.2.2</version>
-  <description>Package containing a prototype for lifecycle implementation</description>
+  <description>Managed (lifecycle) nodes for rclcpp.</description>
 
   <maintainer email="ivanpauno@ekumenlabs.com">Ivan Paunovic</maintainer>
   <maintainer email="michel@ekumenlabs.com">Michel Hidalgo</maintainer>
