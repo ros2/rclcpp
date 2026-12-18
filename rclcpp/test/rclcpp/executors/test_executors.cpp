@@ -27,6 +27,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -826,6 +827,18 @@ TEST(TestExecutors, testSpinWithNonDefaultContext)
   rclcpp::shutdown(non_default_context);
 }
 
+// The EventsExecutor takes the ExecutorOptions as its third constructor argument on jazzy.
+template<typename ExecutorType>
+ExecutorType * make_executor_with_options(const rclcpp::ExecutorOptions & options)
+{
+  if constexpr (std::is_same_v<ExecutorType, rclcpp::experimental::executors::EventsExecutor>) {
+    return new ExecutorType(
+      std::make_unique<rclcpp::experimental::executors::SimpleEventsQueue>(), false, options);
+  } else {
+    return new ExecutorType(options);
+  }
+}
+
 // A ROS time timer created before the clock has started must not keep the shutdown of the
 // executor's context from completing. The test runs on its own context, so the executor has
 // to return from spin() on that context's shutdown alone.
@@ -845,7 +858,8 @@ TYPED_TEST(TestExecutors, shutdownCompletesWithRosTimeNotStarted)
 
   rclcpp::ExecutorOptions options;
   options.context = context;
-  ExecutorType executor(options);
+  std::unique_ptr<ExecutorType> executor_ptr(make_executor_with_options<ExecutorType>(options));
+  ExecutorType & executor = *executor_ptr;
   executor.add_node(node);
 
   auto spin_future = std::async(std::launch::async, [&executor]() {executor.spin();});
@@ -887,7 +901,7 @@ TYPED_TEST(TestExecutors, destructionCompletesWithRosTimeNotStarted)
   options.context = context;
   // plain new and delete, as a smart pointer to the deprecated EventsExecutor can cause a
   // deprecation warning on Windows (see #2692)
-  auto executor = new ExecutorType(options);
+  auto executor = make_executor_with_options<ExecutorType>(options);
   executor->add_node(node);
 
   auto spin_future = std::async(std::launch::async, [executor]() {executor->spin();});
