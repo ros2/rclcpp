@@ -19,6 +19,8 @@
 #include <string>
 #include <utility>
 
+#include "rcl/node.h"
+
 #include "rclcpp/logging.hpp"
 #include "rclcpp/node_interfaces/node_base_interface.hpp"
 #include "rclcpp/publisher.hpp"
@@ -53,7 +55,7 @@ public:
     const rclcpp::PublisherOptionsWithAllocator<Alloc> & options)
   : rclcpp::Publisher<MessageT, Alloc>(node_base, topic, qos, options),
     should_log_(true),
-    logger_(rclcpp::get_logger("LifecyclePublisher"))
+    logger_(get_node_logger(node_base))
   {
   }
 
@@ -117,6 +119,17 @@ public:
   }
 
 private:
+  /// Return the logger of the node, so the warning says which node dropped the message.
+  static rclcpp::Logger
+  get_node_logger(rclcpp::node_interfaces::NodeBaseInterface * node_base)
+  {
+    const char * logger_name = nullptr;
+    if (node_base) {
+      logger_name = rcl_node_get_logger_name(node_base->get_rcl_node_handle());
+    }
+    return rclcpp::get_logger(logger_name ? logger_name : "LifecyclePublisher");
+  }
+
   /// LifecyclePublisher log helper function
   /**
    * Helper function that logs a message saying that publisher can't publish

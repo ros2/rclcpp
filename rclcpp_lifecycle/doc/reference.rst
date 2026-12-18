@@ -237,8 +237,9 @@ A transition that isn't possible from the current state logs (in ``rcl_lifecycle
 
    [WARN] [<time>] [rcl_lifecycle]: No transition matching 2 found for current state active
 
-A lifecycle publisher that drops a message logs, once after it was created or deactivated:
+A lifecycle publisher that drops a message logs, with its node's logger, once after it was created or
+deactivated:
 
 .. code-block:: text
 
-   [WARN] [<time>] [LifecyclePublisher]: Trying to publish message on the topic '<topic>', but the publisher is not activated
+   [WARN] [<time>] [<node>]: Trying to publish message on the topic '<topic>', but the publisher is not activated

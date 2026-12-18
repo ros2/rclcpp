@@ -14,9 +14,12 @@
 
 
 #include <gtest/gtest.h>
+#include <cstdarg>
+#include <cstdio>
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "lifecycle_msgs/msg/state.hpp"
 #include "lifecycle_msgs/msg/transition.hpp"
@@ -26,6 +29,7 @@
 #include "rclcpp_lifecycle/lifecycle_node.hpp"
 #include "rclcpp_lifecycle/lifecycle_publisher.hpp"
 #include "rclcpp/utilities.hpp"
+#include "rcutils/logging.h"
 
 using lifecycle_msgs::msg::State;
 using lifecycle_msgs::msg::Transition;
@@ -178,6 +182,46 @@ TEST_P(TestLifecyclePublisher, publish) {
     auto loaned_msg = publisher->borrow_loaned_message();
     EXPECT_NO_THROW(publisher->publish(std::move(loaned_msg)));
   }
+}
+
+namespace
+{
+struct LogEntry
+{
+  std::string logger_name;
+  std::string message;
+};
+std::vector<LogEntry> g_log_entries;
+
+void capture_log(
+  const rcutils_log_location_t *, int, const char * name, rcutils_time_point_value_t,
+  const char * format, va_list * args)
+{
+  va_list args_copy;
+  va_copy(args_copy, *args);
+  char buffer[1024];
+  vsnprintf(buffer, sizeof(buffer), format, args_copy);
+  va_end(args_copy);
+  g_log_entries.push_back({name ? name : "", buffer});
+}
+}  // namespace
+
+TEST_P(TestLifecyclePublisher, not_activated_warning_uses_node_logger) {
+  auto node = std::make_shared<EmptyLifecycleNode>("logging_node", GetParam());
+  auto publisher = node->create_publisher<test_msgs::msg::Empty>(std::string("topic"), 10);
+  EXPECT_FALSE(publisher->is_activated());
+
+  g_log_entries.clear();
+  auto previous_handler = rcutils_logging_get_output_handler();
+  rcutils_logging_set_output_handler(capture_log);
+  publisher->publish(test_msgs::msg::Empty());
+  rcutils_logging_set_output_handler(previous_handler);
+
+  ASSERT_EQ(1u, g_log_entries.size());
+  EXPECT_EQ(std::string(node->get_logger().get_name()), g_log_entries[0].logger_name);
+  EXPECT_EQ(
+    "Trying to publish message on the topic '/topic', but the publisher is not activated",
+    g_log_entries[0].message);
 }
 
 INSTANTIATE_TEST_SUITE_P(
