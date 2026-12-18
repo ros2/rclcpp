@@ -137,14 +137,9 @@ void EventsCBGExecutor::shutdown()
   timer_manager->stop();
 
   in_shutdown = true;
-  bool was_spinning = spinning;
 
   // signal all processing threads to shut down
-  cancel_requested_ = true;
-
-  if(was_spinning) {
-    scheduler->release_all_worker_threads();
-  }
+  scheduler->cancel_spin(spinning, cancel_requested_);
 
   // remove_all_nodes_and_callback_groups() does not throw, so the teardown below always runs.
   // The member destructors depend on that: each callback_groups entry references
@@ -427,6 +422,16 @@ EventsCBGExecutor::run(
 }
 
 
+bool EventsCBGExecutor::start_spin()
+{
+  return scheduler->start_spin(spinning);
+}
+
+void EventsCBGExecutor::finish_spin()
+{
+  scheduler->finish_spin(spinning, cancel_requested_);
+}
+
 void EventsCBGExecutor::spin_once_internal(std::chrono::nanoseconds timeout)
 {
   if (!rclcpp::ok(this->context_) || cancel_requested_.load() ) {
@@ -465,12 +470,10 @@ void EventsCBGExecutor::spin_once_internal(std::chrono::nanoseconds timeout)
 void
 EventsCBGExecutor::spin_once(std::chrono::nanoseconds timeout)
 {
-  if (spinning.exchange(true) ) {
+  if (!start_spin()) {
     throw std::runtime_error("spin_once() called while already spinning");
   }
-  RCPPUTILS_SCOPE_EXIT(
-    this->spinning.store(false);
-    this->cancel_requested_.store(false););
+  RCPPUTILS_SCOPE_EXIT(this->finish_spin(););
   if (cancel_requested_.load()) {
     return;
   }
@@ -498,12 +501,10 @@ bool EventsCBGExecutor::collect_and_execute_ready_events(
   std::chrono::nanoseconds max_duration,
   bool recollect_if_no_work_available)
 {
-  if (spinning.exchange(true) ) {
+  if (!start_spin()) {
     throw std::runtime_error("collect_and_execute_ready_events() called while already spinning");
   }
-  RCPPUTILS_SCOPE_EXIT(
-    this->spinning.store(false);
-    this->cancel_requested_.store(false););
+  RCPPUTILS_SCOPE_EXIT(this->finish_spin(););
   if (cancel_requested_.load()) {
     return false;
   }
@@ -544,12 +545,10 @@ bool EventsCBGExecutor::collect_and_execute_ready_events(
 void
 EventsCBGExecutor::spin()
 {
-  if (spinning.exchange(true)) {
+  if (!start_spin()) {
     throw std::runtime_error("spin() called while already spinning");
   }
-  RCPPUTILS_SCOPE_EXIT(
-    this->spinning.store(false);
-    this->cancel_requested_.store(false););
+  RCPPUTILS_SCOPE_EXIT(this->finish_spin(););
   if (cancel_requested_.load()) {
     return;
   }
@@ -571,12 +570,10 @@ EventsCBGExecutor::spin()
 void EventsCBGExecutor::spin(
   const std::function<void(const std::exception & e)> & exception_handler)
 {
-  if (spinning.exchange(true) ) {
+  if (!start_spin()) {
     throw std::runtime_error("spin() called while already spinning");
   }
-  RCPPUTILS_SCOPE_EXIT(
-    this->spinning.store(false);
-    this->cancel_requested_.store(false););
+  RCPPUTILS_SCOPE_EXIT(this->finish_spin(););
   if (cancel_requested_.load()) {
     return;
   }
@@ -632,11 +629,7 @@ EventsCBGExecutor::cancel()
   // functions and is cleared when they actually return.  This keeps
   // is_spinning() true until the executor has really stopped, and a cancel
   // issued before a spin is "held" until the next spin consumes it.
-  cancel_requested_.store(true);
-
-  if(spinning) {
-    scheduler->release_all_worker_threads();
-  }
+  scheduler->cancel_spin(spinning, cancel_requested_);
 
   try {
     interrupt_guard_condition_->trigger();
