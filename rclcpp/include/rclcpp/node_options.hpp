@@ -220,6 +220,10 @@ public:
    * If false, parameters will still work locally, but will not be accessible
    * remotely.
    *
+   * This doesn't affect the ~/get_type_description service, which every node offers
+   * by default. It is controlled by the read-only start_type_description_service
+   * parameter (default true), for example set with parameter_overrides().
+   *
    * \sa start_parameter_event_publisher()
    */
   RCLCPP_PUBLIC
