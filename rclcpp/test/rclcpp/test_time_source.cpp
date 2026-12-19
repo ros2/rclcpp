@@ -15,6 +15,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <functional>
@@ -364,6 +365,80 @@ TEST_F(TestTimeSource, clock) {
   EXPECT_NE(0L, t_out.nanoseconds());
   EXPECT_LT(t_low.nanoseconds(), t_out.nanoseconds());
   EXPECT_GT(t_high.nanoseconds(), t_out.nanoseconds());
+}
+
+// A /clock message with a negative time must be ignored instead of throwing out of the
+// subscription callback, see https://github.com/ros2/rclcpp/issues/3533
+TEST_F(TestTimeSource, negative_clock_msg_is_ignored) {
+  rclcpp::NodeOptions options;
+  options.parameter_overrides({rclcpp::Parameter("use_sim_time", true)});
+  // Run the time source callbacks on this test's executor, so an exception reaches the test.
+  options.use_clock_thread(false);
+  auto sim_node = std::make_shared<rclcpp::Node>("negative_clock_node", options);
+  auto node_clock = sim_node->get_clock();
+  ASSERT_TRUE(node_clock->ros_time_is_active());
+
+  // A second time source on the same node, used to check the clock it hands to clocks that
+  // are attached after the bad message arrived.
+  rclcpp::TimeSource ts(sim_node, rclcpp::ClockQoS(), false);
+  auto ts_clock = std::make_shared<rclcpp::Clock>(RCL_ROS_TIME);
+  ts.attachClock(ts_clock);
+
+  std::atomic<int> negative_msgs_seen{0};
+  auto clock_sub = sim_node->create_subscription<rosgraph_msgs::msg::Clock>(
+    "clock", rclcpp::ClockQoS(),
+    [&negative_msgs_seen](const rosgraph_msgs::msg::Clock & msg) {
+      if (msg.clock.sec < 0) {
+        ++negative_msgs_seen;
+      }
+    });
+  auto clock_pub = sim_node->create_publisher<rosgraph_msgs::msg::Clock>(
+    "clock", rclcpp::ClockQoS());
+
+  rosgraph_msgs::msg::Clock msg;
+  msg.clock.sec = 5;
+  msg.clock.nanosec = 0;
+  clock_pub->publish(msg);
+  spin_until_time(node_clock, sim_node, 5s, true);
+  spin_until_time(ts_clock, sim_node, 5s, true);
+
+  msg.clock.sec = -1;
+  msg.clock.nanosec = 0;
+  clock_pub->publish(msg);
+  {
+    rclcpp::executors::SingleThreadedExecutor executor;
+    executor.add_node(sim_node);
+    EXPECT_NO_THROW(
+    {
+      // Spin until the test subscription has seen the bad message, and for at least 200 ms,
+      // so the two time source subscriptions get it too.
+      const auto start = std::chrono::steady_clock::now();
+      auto keep_spinning = [&]() {
+        const auto elapsed = std::chrono::steady_clock::now() - start;
+        return elapsed < 200ms || (negative_msgs_seen == 0 && elapsed < 2s);
+      };
+      while (keep_spinning()) {
+        executor.spin_once(10ms);
+      }
+    });
+  }
+  ASSERT_EQ(1, negative_msgs_seen);
+
+  // The clocks keep the last valid time.
+  EXPECT_EQ(RCL_S_TO_NS(5), node_clock->now().nanoseconds());
+  EXPECT_EQ(RCL_S_TO_NS(5), ts_clock->now().nanoseconds());
+
+  // The negative message must not have been cached either.
+  auto late_clock = std::make_shared<rclcpp::Clock>(RCL_ROS_TIME);
+  EXPECT_NO_THROW(ts.attachClock(late_clock));
+  EXPECT_EQ(RCL_S_TO_NS(5), late_clock->now().nanoseconds());
+
+  // Valid messages are still applied afterwards.
+  msg.clock.sec = 7;
+  msg.clock.nanosec = 0;
+  clock_pub->publish(msg);
+  spin_until_time(node_clock, sim_node, 7s, true);
+  spin_until_time(ts_clock, sim_node, 7s, true);
 }
 
 class CallbackObject

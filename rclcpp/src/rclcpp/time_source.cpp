@@ -12,7 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <chrono>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -343,6 +345,9 @@ private:
   // Store (and update on node attach) logger for logging.
   Logger logger_;
 
+  // When the last warning about an invalid /clock message was logged, used to throttle it.
+  std::optional<std::chrono::steady_clock::time_point> last_invalid_clock_warning_;
+
   // QoS of the clock subscription.
   rclcpp::QoS qos_;
 
@@ -356,6 +361,22 @@ private:
   // The clock callback itself
   void clock_cb(const std::shared_ptr<const rosgraph_msgs::msg::Clock> & msg)
   {
+    // rclcpp::Time can't hold a negative time point and throws on one. Drop such a message
+    // here, before it is cached or applied to any clock, so a bad /clock publisher can't
+    // take the node down.
+    if (msg->clock.sec < 0) {
+      const auto now = std::chrono::steady_clock::now();
+      if (!last_invalid_clock_warning_ ||
+        now - *last_invalid_clock_warning_ >= std::chrono::seconds(5))
+      {
+        last_invalid_clock_warning_ = now;
+        RCLCPP_WARN(
+          logger_, "Ignoring /clock message with negative time (sec: %d, nanosec: %u)",
+          msg->clock.sec, msg->clock.nanosec);
+      }
+      return;
+    }
+
     if (!clocks_state_.is_ros_time_active() && sim_time_parameter_state_) {
       clocks_state_.enable_ros_time();
     }
