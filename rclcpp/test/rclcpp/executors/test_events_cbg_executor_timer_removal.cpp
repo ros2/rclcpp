@@ -159,27 +159,32 @@ TEST_F(TestEventsCBGExecutorTimerRemoval, remove_and_readd_node_during_spin)
   spin_thread = std::thread([this]() {executor->spin();});
   ASSERT_TRUE(wait_for_callback());
 
-  // the callback that is still running belongs to the bookkeeping of the removed timer,
-  // when it returns it must not touch the bookkeeping of the timer that was added again
-  executor->remove_node(node);
-  // wait until the executor processed the removal before the node is added again
+  // the removal has to wait for the running callback, until then the node can not be added again
+  const std::shared_future<void> removed = executor->remove_node_async(node);
+  EXPECT_THROW(executor->add_node_async(node), std::runtime_error);
+  EXPECT_THROW(executor->remove_node_async(node), std::runtime_error);
+  EXPECT_TRUE(node_has_executor());
+  ASSERT_FALSE(callback_returned) << "the node was not removed while the callback was running";
+
+  ASSERT_EQ(removed.wait_for(5s), std::future_status::ready);
+  EXPECT_NO_THROW(removed.get());
+  EXPECT_TRUE(callback_returned);
+  EXPECT_FALSE(node_has_executor());
+  EXPECT_FALSE(executor_has_default_callback_group());
+
+  // the removed timer must not be executed any more
+  const int calls_after_removal = calls;
+  std::this_thread::sleep_for(50ms);
+  EXPECT_EQ(calls, calls_after_removal);
+
+  executor->add_node_blocking(node);
+  EXPECT_TRUE(node_has_executor());
+  EXPECT_TRUE(executor_has_default_callback_group());
+
+  // the timer that was added again is executed
   const auto deadline = std::chrono::steady_clock::now() + 5s;
-  while (executor_has_default_callback_group() && std::chrono::steady_clock::now() < deadline) {
+  while (calls < calls_after_removal + 10 && std::chrono::steady_clock::now() < deadline) {
     std::this_thread::sleep_for(1ms);
   }
-  ASSERT_FALSE(executor_has_default_callback_group());
-  executor->add_node(node);
-  ASSERT_FALSE(callback_returned) << "the node was not added again while the callback was running";
-
-  while (!callback_returned && std::chrono::steady_clock::now() < deadline) {
-    std::this_thread::sleep_for(1ms);
-  }
-  ASSERT_TRUE(callback_returned);
-
-  // the timer that was added again keeps running after the callback returned
-  const int calls_after_return = calls;
-  while (calls < calls_after_return + 10 && std::chrono::steady_clock::now() < deadline) {
-    std::this_thread::sleep_for(1ms);
-  }
-  EXPECT_GE(calls, calls_after_return + 10);
+  EXPECT_GE(calls, calls_after_removal + 10);
 }
