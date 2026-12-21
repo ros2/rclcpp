@@ -73,6 +73,11 @@ struct GlobalWeakExecutableCache
 
   void clear()
   {
+    // The callbacks point into guard_conditions. They must be removed first, as
+    // the guard conditions may still be triggered by other threads afterwards.
+    for (auto & entry : guard_conditions) {
+      entry.guard_condition->set_on_trigger_callback(nullptr);
+    }
     guard_conditions.clear();
   }
 };
@@ -106,6 +111,8 @@ EventsCBGExecutor::EventsCBGExecutor(
   number_of_threads_ = number_of_threads > 0 ?
     number_of_threads :
     std::max(std::thread::hardware_concurrency(), 2U);
+
+  scheduler->create_workers(number_of_threads_);
 
   shutdown_callback_handle_ = context_->add_on_shutdown_callback(
     [weak_gc = std::weak_ptr<rclcpp::GuardCondition> {shutdown_guard_condition_}]() {
@@ -360,19 +367,32 @@ void EventsCBGExecutor::sync_callback_groups()
 void
 EventsCBGExecutor::run(size_t this_thread_number, bool block_initially)
 {
+<<<<<<< HEAD
   (void) this_thread_number;
 
   while (rclcpp::ok(this->context_) && spinning.load() ) {
     if(block_initially) {
       block_initially = false;
       scheduler->block_worker_thread();
+=======
+  cbg_executor::Worker & worker = scheduler->get_worker(this_thread_number);
+
+  while (rclcpp::ok(this->context_) && !cancel_requested_.load() ) {
+    if(block_initially) {
+      block_initially = false;
+      scheduler->block_worker_thread(&worker, cancel_requested_);
+>>>>>>> 3d53b6e (Fix minor issues in EventsCBGExecutor (#3519))
     }
 
     sync_callback_groups();
 
     auto ready_entity = scheduler->get_next_ready_entity();
     if(!ready_entity.entity) {
+<<<<<<< HEAD
       scheduler->block_worker_thread();
+=======
+      scheduler->block_worker_thread(&worker, cancel_requested_);
+>>>>>>> 3d53b6e (Fix minor issues in EventsCBGExecutor (#3519))
       continue;
     }
 
@@ -391,14 +411,22 @@ EventsCBGExecutor::run(
   size_t this_thread_number,
   const std::function<void(const std::exception & e)> & exception_handler)
 {
+<<<<<<< HEAD
   (void) this_thread_number;
+=======
+  cbg_executor::Worker & worker = scheduler->get_worker(this_thread_number);
+>>>>>>> 3d53b6e (Fix minor issues in EventsCBGExecutor (#3519))
 
   while (rclcpp::ok(this->context_) && spinning.load() ) {
     sync_callback_groups();
 
     auto ready_entity = scheduler->get_next_ready_entity();
     if(!ready_entity.entity) {
+<<<<<<< HEAD
       scheduler->block_worker_thread();
+=======
+      scheduler->block_worker_thread(&worker, cancel_requested_);
+>>>>>>> 3d53b6e (Fix minor issues in EventsCBGExecutor (#3519))
       continue;
     }
 
@@ -430,7 +458,14 @@ void EventsCBGExecutor::spin_once_internal(std::chrono::nanoseconds timeout)
       timeout = std::chrono::hours(10000);
     }
 
+<<<<<<< HEAD
     scheduler->block_worker_thread_for(timeout);
+=======
+    // nobody else uses the worker, as only one spin function can be active
+    cbg_executor::Worker & worker = scheduler->get_worker(0);
+
+    scheduler->block_worker_thread_for(&worker, timeout, cancel_requested_);
+>>>>>>> 3d53b6e (Fix minor issues in EventsCBGExecutor (#3519))
 
     ready_entity = scheduler->get_next_ready_entity();
 
