@@ -48,9 +48,17 @@ protected:
   std::unique_ptr<rclcpp::executors::EventsCBGExecutor> executor;
 };
 
-/// The workers must also block, if the executor was canceled before
+/// The workers must also block, if the executor was canceled before.
+///
+/// This test measures the CPU time of the process, and not the wall clock time. Therefore it
+/// is expected to work on slow or overloaded runners as well: Less CPU for the process only
+/// lowers the measured value. With blocked workers about 1 ms of CPU time is used.
 TEST_F(TestEventsCBGExecutorWorkers, no_busy_waiting_after_cancel)
 {
+#if defined(_WIN32)
+  // std::clock() returns the wall clock time on Windows, and not the CPU time of the process
+  GTEST_SKIP() << "the CPU time can not be measured with std::clock() on Windows";
+#else
   for (int i = 0; i < 3; i++) {
     std::thread spin_thread([this]() {executor->spin();});
     while (!executor->is_spinning()) {
@@ -68,6 +76,7 @@ TEST_F(TestEventsCBGExecutorWorkers, no_busy_waiting_after_cancel)
     executor->cancel();
     spin_thread.join();
   }
+#endif
 }
 
 /// Cancel must not be lost, if the workers are about to block
