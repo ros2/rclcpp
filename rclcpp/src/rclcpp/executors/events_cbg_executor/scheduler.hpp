@@ -21,6 +21,7 @@
 #include <memory>
 #include <mutex>
 #include <utility>
+#include <vector>
 
 #include <rclcpp/callback_group.hpp>
 #include "global_event_id_provider.hpp"
@@ -31,6 +32,10 @@ namespace executors
 {
 namespace cbg_executor
 {
+/**
+ * A thread that executes entities. Owned by the scheduler, so that it is still valid if
+ * a thread is delayed in unblock(), while the woken up worker already stopped spinning.
+ */
 struct Worker
 {
   std::mutex mutex;
@@ -59,10 +64,8 @@ struct Worker
   }
 
   /**
-   * This function is for normal unblocking, when there is
-   * no risk that the worker might get deleted. This version
-   * is more performant, as the notified thread will not directly
-   * run into the locked mutex.
+   * The notification happens after the mutex was released, as the
+   * notified thread would directly run into the locked mutex otherwise.
    */
   void unblock()
   {
@@ -70,21 +73,6 @@ struct Worker
       std::unique_lock lk(mutex);
       wakeup = true;
     }
-    condition_variable.notify_one();
-  }
-
-  /*
-   * This function shall be used if there is a risk that the worker
-   * might get deleted after wakeup. This function is supposed to
-   * be used in the shutdown case.
-   * This function is less performant as the unblock function, as
-   * the notofied thread may be tempoarlily blocked again until the
-   * mutex is released.
-   */
-  void unblock_thread_safe()
-  {
-    std::unique_lock lk(mutex);
-    wakeup = true;
     condition_variable.notify_one();
   }
 };
@@ -103,8 +91,6 @@ struct WorkerQueue
   std::mutex workers_mutex;
   std::deque<Worker *> workers;
 
-  bool release_workers = false;
-
   /**
    * Removes and returns the most recently blocked worker, or nullptr
    * if no worker is blocked.
@@ -121,41 +107,39 @@ struct WorkerQueue
   }
 
   /**
-   * Registers the worker as blocked. Returns false if the queue was
-   * released and the worker must not block.
+   * Registers the worker as blocked.
    */
-  bool push_blocked_worker_thread(Worker * worker)
+  void push_blocked_worker_thread(Worker * worker)
   {
-    if(release_workers) {
-      return false;
-    }
     workers.push_front(worker);
-    return true;
   }
 
   /**
    * Removes the given worker from the queue, if it is still in there.
    * Needed for timed blocks, where the worker may wake up on its own
    * without anyone having removed it from the queue.
+   *
+   * @return false, if somebody else removed the worker. In this
+   *         case unblock() was, or will be called on the worker.
    */
-  void remove_worker_thread(Worker * worker)
+  bool remove_worker_thread(Worker * worker)
   {
     auto it = std::find(workers.begin(), workers.end(), worker);
-    if(it != workers.end()) {
-      workers.erase(it);
+    if(it == workers.end()) {
+      return false;
     }
+    workers.erase(it);
+    return true;
   }
 
   /**
-   * Removes all blocked workers from the queue and marks the queue as
-   * released. Returns the removed workers, the caller must unblock them
-   * after dropping the lock.
+   * Removes all blocked workers from the queue. Returns the removed
+   * workers, the caller must unblock them after dropping the lock.
    */
   std::deque<Worker *> release_all_worker_threads()
   {
     std::deque<Worker *> cpy;
     cpy.swap(workers);
-    release_workers = true;
     return cpy;
   }
 };
@@ -338,6 +322,23 @@ private:
   CBGScheduler & operator=(const CBGScheduler &) = delete;
   CBGScheduler & operator=(CBGScheduler &&) = delete;
 
+  /**
+   * Must be called once, before any worker is used.
+   */
+  void create_workers(size_t number_of_workers)
+  {
+    all_workers = std::vector<Worker>(number_of_workers);
+  }
+
+  /**
+   * Returns the worker of the given thread. It must
+   * only be used by one thread at the same time.
+   */
+  Worker & get_worker(size_t thread_number)
+  {
+    return all_workers.at(thread_number);
+  }
+
   CallbackGroupHandle * add_callback_group(const rclcpp::CallbackGroup::SharedPtr & callback_group)
   {
     auto uPtr = get_handle_for_callback_group(callback_group);
@@ -509,28 +510,44 @@ private:
    * registering as blocked happens atomically under the same lock that
    * callback_group_ready / trigger_sync use to add work, so no wakeup
    * can be lost in between. Returns immediately if work showed up,
-   * or if the worker queue was released.
+   * or if cancel_requested is set.
+   *
+   * @param cancel_requested must be set before calling release_all_worker_threads
    */
-  void block_worker_thread(Worker * worker)
+  void block_worker_thread(Worker * worker, const std::atomic_bool & cancel_requested)
   {
-    if(!prepare_and_enqueue_worker(worker)) {
+    if(!prepare_and_enqueue_worker(worker, cancel_requested)) {
       return;
     }
     worker->block();
   }
 
-  void block_worker_thread_for(Worker * worker, std::chrono::nanoseconds timeout)
+  void block_worker_thread_for(
+    Worker * worker, std::chrono::nanoseconds timeout, const std::atomic_bool & cancel_requested)
   {
-    if(!prepare_and_enqueue_worker(worker)) {
+    if(!prepare_and_enqueue_worker(worker, cancel_requested)) {
       return;
     }
     worker->block_for(timeout);
-    // on timeout the worker is still in the queue, remove it, as the
-    // worker may not be valid any more after this call
-    std::lock_guard lk(worker_queue.workers_mutex);
-    worker_queue.remove_worker_thread(worker);
+
+    // on timeout the worker is still in the queue, remove it, as
+    // nobody is waiting any more after this call
+    bool removed = false;
+    {
+      std::lock_guard lk(worker_queue.workers_mutex);
+      removed = worker_queue.remove_worker_thread(worker);
+    }
+    if(!removed) {
+      // Somebody took the worker out of the queue, and is going to unblock it. Wait for
+      // it, as the wakeup would otherwise hit the next call that blocks this worker.
+      worker->block();
+    }
   }
 
+  /**
+   * Wakes up all blocked workers. Workers that try to block afterwards
+   * are only stopped by the cancel_requested flag given to them.
+   */
   void release_all_worker_threads()
   {
     std::deque<Worker *> workers;
@@ -539,7 +556,7 @@ private:
       workers = worker_queue.release_all_worker_threads();
     }
     for(Worker * worker : workers) {
-      worker->unblock_thread_safe();
+      worker->unblock();
     }
   }
 
@@ -549,16 +566,22 @@ protected:
 
   /**
    * Returns true if the worker was enqueued and shall block.
-   * Returns false if there is work pending or the queue was released.
+   * Returns false if there is work pending or cancel_requested is set.
    */
-  bool prepare_and_enqueue_worker(Worker * worker)
+  bool prepare_and_enqueue_worker(Worker * worker, const std::atomic_bool & cancel_requested)
   {
     worker->prepare_block();
     std::scoped_lock l(ready_callback_groups_mutex, worker_queue.workers_mutex);
     if(needs_sync || !ready_callback_groups.empty()) {
       return false;
     }
-    return worker_queue.push_blocked_worker_thread(worker);
+    // Must be checked under the lock. Either release_all_worker_threads
+    // finds us in the queue, or we see the flag that was set before.
+    if(cancel_requested) {
+      return false;
+    }
+    worker_queue.push_blocked_worker_thread(worker);
+    return true;
   }
 
   // sync function, will be triggered if the executor needs
@@ -572,6 +595,9 @@ protected:
 
   bool worker_checking_for_work = false;
 
+  std::vector<Worker> all_workers;
+
+  // The workers that are currently blocked
   WorkerQueue worker_queue;
 
   std::list<std::unique_ptr<CallbackGroupHandle>> callback_groups;
