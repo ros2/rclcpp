@@ -537,6 +537,15 @@ if(TARGET test_events_cbg_executor_reentrant)
   target_link_libraries(test_events_cbg_executor_reentrant ${PROJECT_NAME}  test_msgs::test_msgs)
 endif()
 
+ament_add_ros_isolated_gtest(test_events_cbg_executor_scheduler
+  executors/test_events_cbg_executor_scheduler.cpp
+  APPEND_LIBRARY_DIRS "${append_library_dirs}")
+if(TARGET test_events_cbg_executor_scheduler)
+  target_include_directories(test_events_cbg_executor_scheduler PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../src/rclcpp/executors/events_cbg_executor")
+  target_link_libraries(test_events_cbg_executor_scheduler ${PROJECT_NAME})
+endif()
+
 ament_add_ros_isolated_gtest(test_events_cbg_executor_shutdown executors/test_events_cbg_executor_shutdown.cpp
   APPEND_LIBRARY_DIRS "${append_library_dirs}")
 if(TARGET test_events_cbg_executor_shutdown)
