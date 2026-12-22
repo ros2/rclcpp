@@ -539,7 +539,10 @@ if(TARGET test_static_single_threaded_executor)
   target_link_libraries(test_static_single_threaded_executor ${PROJECT_NAME} mimick ${test_msgs_TARGETS})
 endif()
 
-ament_add_gtest(test_multi_threaded_executor executors/test_multi_threaded_executor.cpp
+ament_add_gtest(
+  test_multi_threaded_executor
+  executors/test_multi_threaded_executor.cpp
+  executors/test_waitable.cpp
   APPEND_LIBRARY_DIRS "${append_library_dirs}")
 if(TARGET test_multi_threaded_executor)
   target_link_libraries(test_multi_threaded_executor ${PROJECT_NAME})
