@@ -12,11 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-<<<<<<< HEAD
 #include <inttypes.h>
-=======
 #include <exception>
->>>>>>> 394a78c (fix(rclcpp_action): accept goal before sending goal response (#3497))
 #include <memory>
 #include <mutex>
 #include <string>
@@ -569,9 +566,7 @@ ServerBase::execute_goal_request_received(
             if (RCL_RET_OK != fail_ret) {
               RCLCPP_DEBUG(
                 rclcpp::get_logger("rclcpp_action"),
-                "failed to fini rcl_action_goal_handle_t in deleter: %s",
-                rcl_get_error_string().str);
-              rcl_reset_error();
+                "failed to fini rcl_action_goal_handle_t in deleter");
             }
             delete ptr;
           }
@@ -607,37 +602,6 @@ ServerBase::execute_goal_request_received(
       &request_header,
       response_pair.second.get());
 
-<<<<<<< HEAD
-  if (RCL_RET_OK != ret) {
-    if (ret == RCL_RET_TIMEOUT) {
-      RCLCPP_WARN(
-        pimpl_->logger_,
-        "Failed to send goal response %s (timeout): %s",
-        to_string(uuid).c_str(), rcl_get_error_string().str);
-      rcl_reset_error();
-      return;
-    } else {
-      rclcpp::exceptions::throw_from_rcl_error(ret);
-    }
-  }
-
-  const auto status = response_pair.first;
-
-  // if goal is accepted, create a goal handle, and store it
-  if (GoalResponse::ACCEPT_AND_EXECUTE == status || GoalResponse::ACCEPT_AND_DEFER == status) {
-    RCLCPP_DEBUG(pimpl_->logger_, "Accepted goal %s", to_string(uuid).c_str());
-    // rcl_action will set time stamp
-    auto deleter = [](rcl_action_goal_handle_t * ptr)
-      {
-        if (nullptr != ptr) {
-          rcl_ret_t fail_ret = rcl_action_goal_handle_fini(ptr);
-          if (RCL_RET_OK != fail_ret) {
-            RCLCPP_DEBUG(
-              rclcpp::get_logger("rclcpp_action"),
-              "failed to fini rcl_action_goal_handle_t in deleter");
-          }
-          delete ptr;
-=======
     if (RCL_RET_OK != ret) {
       std::string error_string;
       std::exception_ptr send_exception;
@@ -649,7 +613,6 @@ ServerBase::execute_goal_request_received(
           rclcpp::exceptions::throw_from_rcl_error(ret);
         } catch (...) {
           send_exception = std::current_exception();
->>>>>>> 394a78c (fix(rclcpp_action): accept goal before sending goal response (#3497))
         }
       }
 

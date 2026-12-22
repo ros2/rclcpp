@@ -14,10 +14,7 @@
 
 #include <atomic>
 #include <chrono>
-<<<<<<< HEAD
-=======
 #include <cstdint>
->>>>>>> 394a78c (fix(rclcpp_action): accept goal before sending goal response (#3497))
 #include <future>
 #include <memory>
 #include <mutex>
@@ -1223,103 +1220,6 @@ TEST_F(TestServer, deferred_execution)
   EXPECT_TRUE(received_handle->is_executing());
 }
 
-<<<<<<< HEAD
-=======
-TEST_F(TestServer, goals_expired_with_events_executor)
-{
-  // Because timer expiration was typically tied to the waitsets for
-  // the SingleThreadedExecutor and MultiThreadedExecutor,
-  // We specifically want to test with the EventsExecutor here
-  // so we can verify the timer based goal expiration works
-  // and expired goals are properly cleared.
-  auto node = std::make_shared<rclcpp::Node>("expire_goals", "/rclcpp_action/expire_goals");
-  rclcpp::ExecutorOptions opts;
-  opts.context = node->get_node_base_interface()->get_context();
-
-  rclcpp::executors::EventsCBGExecutor executor(opts, 1);
-  executor.add_node(node);
-  const std::vector<GoalUUID> uuids{
-    {{1, 2, 3, 40, 5, 6, 70, 8, 9, 1, 11, 120, 13, 140, 15, 160}},
-    {{10, 2, 3, 40, 50, 6, 70, 8, 9, 1, 11, 12, 13, 140, 15, 160}},
-    {{12, 23, 34, 45, 50, 6, 70, 8, 9, 100, 11, 120, 13, 140, 15, 170}},
-    {{12, 23, 34, 45, 50, 6, 70, 8, 9, 100, 11, 120, 13, 140, 115, 16}}
-  };
-
-  auto handle_goal = [](
-    const GoalUUID &, std::shared_ptr<const Fibonacci::Goal>)
-    {
-      return rclcpp_action::GoalResponse::ACCEPT_AND_EXECUTE;
-    };
-
-  using GoalHandle = rclcpp_action::ServerGoalHandle<Fibonacci>;
-
-  auto handle_cancel = [](std::shared_ptr<GoalHandle>)
-    {
-      return rclcpp_action::CancelResponse::ACCEPT;
-    };
-
-  std::shared_ptr<GoalHandle> received_handle;
-  auto handle_accepted = [&received_handle](std::shared_ptr<GoalHandle> handle)
-    {
-      received_handle = handle;
-    };
-
-  const std::chrono::milliseconds result_timeout{25};
-
-  rcl_action_server_options_t options = rcl_action_server_get_default_options();
-  options.result_timeout.nanoseconds = RCL_MS_TO_NS(result_timeout.count());
-  auto as = rclcpp_action::create_server<Fibonacci>(
-    node, "fibonacci",
-    handle_goal,
-    handle_cancel,
-    handle_accepted,
-    options);
-
-
-  for (const auto & uuid : uuids) {
-    constexpr bool owns_node {true};
-    send_goal_request(node, uuid, executor, std::chrono::milliseconds(-1), owns_node);
-
-    EXPECT_TRUE(received_handle->is_active());
-    EXPECT_TRUE(received_handle->is_executing());
-
-    // Send result request
-    auto result_client = node->create_client<Fibonacci::Impl::GetResultService>(
-      "fibonacci/_action/get_result");
-    if (!result_client->wait_for_service(std::chrono::seconds(20))) {
-      throw std::runtime_error("get result service didn't become available");
-    }
-    auto request = std::make_shared<Fibonacci::Impl::GetResultService::Request>();
-    request->goal_id.uuid = uuid;
-    auto future = result_client->async_send_request(request);
-
-    // Send a result
-    auto result = std::make_shared<Fibonacci::Result>();
-    result->sequence = {5, 8, 13, 21};
-    received_handle->succeed(result);
-
-    // Wait for the result request to be received
-    ASSERT_EQ(
-      rclcpp::FutureReturnCode::SUCCESS,
-      executor.spin_until_future_complete(future, std::chrono::seconds(20)));
-
-    auto response = future.get();
-    EXPECT_EQ(action_msgs::msg::GoalStatus::STATUS_SUCCEEDED, response->status);
-    EXPECT_EQ(result->sequence, response->result.sequence);
-
-    auto start = std::chrono::steady_clock::now();
-    while (as->get_number_of_goal_handles() != 0 &&
-      std::chrono::steady_clock::now() - start < std::chrono::seconds(5))
-    {
-      executor.spin_some();
-      rclcpp::sleep_for(std::chrono::milliseconds(10));
-    }
-  }
-  executor.remove_node(node);
-
-  ASSERT_EQ(as->get_number_of_goal_handles(), 0);
-}
-
 TEST_F(TestServer, goal_registered_before_send_goal_response)
 {
   auto node = std::make_shared<rclcpp::Node>(
@@ -1363,6 +1263,16 @@ TEST_F(TestServer, goal_registered_before_send_goal_response)
     rclcpp_action::GoalResponse::ACCEPT_AND_DEFER,
   };
 
+  // jazzy has no ServerBase::get_number_of_goal_handles(). Ask rcl_action instead, using the
+  // action server that the mock below sees. On expiration execute_check_expired_goals() removes
+  // a goal from rcl_action and from the goal handles of the server together.
+  const rcl_action_server_t * rcl_action_server = nullptr;
+  auto goal_exists = [&rcl_action_server](const GoalUUID & goal_id) {
+      rcl_action_goal_info_t goal_info = rcl_action_get_zero_initialized_goal_info();
+      rclcpp_action::convert(goal_id, &goal_info);
+      return rcl_action_server_goal_exists(rcl_action_server, &goal_info);
+    };
+
   for (size_t i = 0u; i < responses_to_test.size(); ++i) {
     current_goal_response = responses_to_test[i];
     accepted_called.store(false);
@@ -1377,11 +1287,13 @@ TEST_F(TestServer, goal_registered_before_send_goal_response)
     std::atomic<int> send_goal_response_calls{0};
     {
       auto on_send_goal_response =
-        [&goal_exists_when_sending_response, &send_goal_response_calls, &uuid](
+        [&goal_exists_when_sending_response, &send_goal_response_calls, &uuid,
+          &rcl_action_server](
         const rcl_action_server_t * action_server,
         rmw_request_id_t *,
         const void *) -> rcl_ret_t
         {
+          rcl_action_server = action_server;
           rcl_action_goal_info_t goal_info = rcl_action_get_zero_initialized_goal_info();
           rclcpp_action::convert(uuid, &goal_info);
           goal_exists_when_sending_response.store(
@@ -1404,18 +1316,19 @@ TEST_F(TestServer, goal_registered_before_send_goal_response)
     }
 
     EXPECT_EQ(1, send_goal_response_calls.load());
+    ASSERT_NE(nullptr, rcl_action_server);
     EXPECT_TRUE(goal_exists_when_sending_response.load());
     EXPECT_FALSE(accepted_called.load());
 
     // Wait for the unacknowledged goal to be cleaned up via result_timeout expiration
     auto expire_start = std::chrono::steady_clock::now();
-    while (as->get_number_of_goal_handles() != 0u &&
+    while (goal_exists(uuid) &&
       std::chrono::steady_clock::now() - expire_start < std::chrono::seconds(5))
     {
       executor.spin_some();
       rclcpp::sleep_for(std::chrono::milliseconds(10));
     }
-    ASSERT_EQ(0u, as->get_number_of_goal_handles());
+    ASSERT_FALSE(goal_exists(uuid));
 
     // Retrying with the same UUID must succeed now that the aborted goal expired
     auto retry_future = client->async_send_request(request);
@@ -1433,13 +1346,13 @@ TEST_F(TestServer, goal_registered_before_send_goal_response)
     received_handle.reset();
 
     auto cleanup_start = std::chrono::steady_clock::now();
-    while (as->get_number_of_goal_handles() != 0u &&
+    while (goal_exists(uuid) &&
       std::chrono::steady_clock::now() - cleanup_start < std::chrono::seconds(5))
     {
       executor.spin_some();
       rclcpp::sleep_for(std::chrono::milliseconds(10));
     }
-    ASSERT_EQ(0u, as->get_number_of_goal_handles());
+    ASSERT_FALSE(goal_exists(uuid));
   }
 }
 
@@ -1511,7 +1424,6 @@ TEST_F(TestServer, reentrant_get_result_after_goal_response)
 }
 
 
->>>>>>> 394a78c (fix(rclcpp_action): accept goal before sending goal response (#3497))
 class TestBasicServer : public TestServer
 {
 public:
