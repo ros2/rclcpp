@@ -291,8 +291,8 @@ TEST_F(TestServer, on_ready_callback_alive_while_server_is_finalized)
   // Set to true when the last copy of the on-ready callback is destroyed.
   struct DestructionFlag
   {
-    explicit DestructionFlag(bool & destroyed)
-    : destroyed(destroyed) {}
+    explicit DestructionFlag(bool & destroyed_flag)
+    : destroyed(destroyed_flag) {}
     ~DestructionFlag() {destroyed = true;}
     bool & destroyed;
   };
