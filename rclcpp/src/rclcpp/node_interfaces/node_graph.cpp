@@ -55,7 +55,7 @@ NodeGraph::~NodeGraph()
     } catch (const rclcpp::graph_listener::NodeNotFoundError &) {
       // Nothing to remove. Any other error is not caught: the graph listener could still
       // hold a pointer to this node.
-      RCLCPP_ERROR(
+      RCLCPP_WARN(
         rclcpp::get_logger("rclcpp"),
         "Node '%s' was not found in the graph listener on destruction",
         node_base_->get_fully_qualified_name());
