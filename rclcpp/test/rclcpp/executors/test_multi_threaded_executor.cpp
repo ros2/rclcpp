@@ -16,12 +16,9 @@
 
 #include <atomic>
 #include <chrono>
-#include <string>
-<<<<<<< HEAD
 #include <memory>
-=======
+#include <string>
 #include <thread>
->>>>>>> 2c95961 (Fix starvation in mutually exclusive callback groups of the MultiThreadedExecutor (#2702))
 
 #include "rclcpp/exceptions.hpp"
 #include "rclcpp/node.hpp"

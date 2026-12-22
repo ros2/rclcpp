@@ -966,8 +966,6 @@ Executor::get_next_ready_executable(AnyExecutable & any_executable)
     return false;
   }
 
-<<<<<<< HEAD
-=======
   // If an entity is ready but its callback group cannot be taken from (e.g. it
   // is a mutually exclusive group currently executing in another thread), the
   // entities collection must be rebuilt so the group is excluded from the next
@@ -982,7 +980,6 @@ Executor::get_next_ready_executable(AnyExecutable & any_executable)
       return callback_group && impl_->take_or_block(entity, callback_group);
     };
 
->>>>>>> 2c95961 (Fix starvation in mutually exclusive callback groups of the MultiThreadedExecutor (#2702))
   if (!valid_executable) {
     size_t current_timer_index = 0;
     while (true) {
@@ -994,13 +991,9 @@ Executor::get_next_ready_executable(AnyExecutable & any_executable)
       auto entity_iter = current_collection_.timers.find(timer->get_timer_handle().get());
       if (entity_iter != current_collection_.timers.end()) {
         auto callback_group = entity_iter->second.callback_group.lock();
-<<<<<<< HEAD
-        if (!callback_group || !callback_group->can_be_taken_from()) {
-=======
         if (!can_be_taken_from(timer, callback_group)) {
           // A blocked timer is executed from the blocked entities, not from this wait result.
           wait_result_->clear_timer_with_index(current_timer_index);
->>>>>>> 2c95961 (Fix starvation in mutually exclusive callback groups of the MultiThreadedExecutor (#2702))
           current_timer_index++;
           continue;
         }
@@ -1030,11 +1023,7 @@ Executor::get_next_ready_executable(AnyExecutable & any_executable)
         subscription->get_subscription_handle().get());
       if (entity_iter != current_collection_.subscriptions.end()) {
         auto callback_group = entity_iter->second.callback_group.lock();
-<<<<<<< HEAD
-        if (!callback_group || !callback_group->can_be_taken_from()) {
-=======
         if (!can_be_taken_from(subscription, callback_group)) {
->>>>>>> 2c95961 (Fix starvation in mutually exclusive callback groups of the MultiThreadedExecutor (#2702))
           continue;
         }
         any_executable.subscription = subscription;
@@ -1050,11 +1039,7 @@ Executor::get_next_ready_executable(AnyExecutable & any_executable)
       auto entity_iter = current_collection_.services.find(service->get_service_handle().get());
       if (entity_iter != current_collection_.services.end()) {
         auto callback_group = entity_iter->second.callback_group.lock();
-<<<<<<< HEAD
-        if (!callback_group || !callback_group->can_be_taken_from()) {
-=======
         if (!can_be_taken_from(service, callback_group)) {
->>>>>>> 2c95961 (Fix starvation in mutually exclusive callback groups of the MultiThreadedExecutor (#2702))
           continue;
         }
         any_executable.service = service;
@@ -1070,11 +1055,7 @@ Executor::get_next_ready_executable(AnyExecutable & any_executable)
       auto entity_iter = current_collection_.clients.find(client->get_client_handle().get());
       if (entity_iter != current_collection_.clients.end()) {
         auto callback_group = entity_iter->second.callback_group.lock();
-<<<<<<< HEAD
-        if (!callback_group || !callback_group->can_be_taken_from()) {
-=======
         if (!can_be_taken_from(client, callback_group)) {
->>>>>>> 2c95961 (Fix starvation in mutually exclusive callback groups of the MultiThreadedExecutor (#2702))
           continue;
         }
         any_executable.client = client;
@@ -1090,11 +1071,7 @@ Executor::get_next_ready_executable(AnyExecutable & any_executable)
       auto entity_iter = current_collection_.waitables.find(waitable.get());
       if (entity_iter != current_collection_.waitables.end()) {
         auto callback_group = entity_iter->second.callback_group.lock();
-<<<<<<< HEAD
-        if (!callback_group || !callback_group->can_be_taken_from()) {
-=======
         if (!can_be_taken_from(waitable, callback_group)) {
->>>>>>> 2c95961 (Fix starvation in mutually exclusive callback groups of the MultiThreadedExecutor (#2702))
           continue;
         }
         any_executable.waitable = waitable;
