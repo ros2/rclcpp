@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include <chrono>
+#include <exception>
 #include <functional>
 #include <memory>
 #include <set>
@@ -20,6 +21,7 @@
 
 #include "rcpputils/scope_exit.hpp"
 #include "rclcpp/exceptions/exceptions.hpp"
+#include "rclcpp/logging.hpp"
 #include "rclcpp/node.hpp"
 
 #include "first_in_first_out_scheduler.hpp"
@@ -71,6 +73,11 @@ struct GlobalWeakExecutableCache
 
   void clear()
   {
+    // The callbacks point into guard_conditions. They must be removed first, as
+    // the guard conditions may still be triggered by other threads afterwards.
+    for (auto & entry : guard_conditions) {
+      entry.guard_condition->set_on_trigger_callback(nullptr);
+    }
     guard_conditions.clear();
   }
 };
@@ -104,6 +111,8 @@ EventsCBGExecutor::EventsCBGExecutor(
   number_of_threads_ = number_of_threads > 0 ?
     number_of_threads :
     std::max(std::thread::hardware_concurrency(), 2U);
+
+  scheduler->create_workers(number_of_threads_);
 
   shutdown_callback_handle_ = context_->add_on_shutdown_callback(
     [weak_gc = std::weak_ptr<rclcpp::GuardCondition> {shutdown_guard_condition_}]() {
@@ -143,6 +152,9 @@ void EventsCBGExecutor::shutdown()
     scheduler->release_all_worker_threads();
   }
 
+  // remove_all_nodes_and_callback_groups() does not throw, so the teardown below always runs.
+  // The member destructors depend on that: each callback_groups entry references
+  // *timer_manager, so the entries must be cleared before timer_manager is reset.
   remove_all_nodes_and_callback_groups();
 
   {
@@ -161,6 +173,21 @@ void EventsCBGExecutor::shutdown()
 
 void EventsCBGExecutor::remove_all_nodes_and_callback_groups()
 {
+  // Removing an entity throws when it is no longer associated with this executor, which
+  // happens when it was removed through another executor. This runs on shutdown, where the
+  // error can only be reported, and one stale entity must not keep the others associated with
+  // an executor that is going away.
+  const auto attempt = [](auto && remove) {
+      try {
+        remove();
+      } catch (const std::exception & exc) {
+        RCLCPP_ERROR(
+          rclcpp::get_logger("rclcpp"), "failed to remove entity on shutdown: %s", exc.what());
+      } catch (...) {
+        RCLCPP_ERROR(rclcpp::get_logger("rclcpp"), "failed to remove entity on shutdown");
+      }
+    };
+
   std::vector<node_interfaces::NodeBaseInterface::WeakPtr> added_nodes_cpy;
   {
     std::lock_guard lock{added_nodes_mutex_};
@@ -170,7 +197,7 @@ void EventsCBGExecutor::remove_all_nodes_and_callback_groups()
   for (const node_interfaces::NodeBaseInterface::WeakPtr & node_weak_ptr : added_nodes_cpy) {
     const node_interfaces::NodeBaseInterface::SharedPtr & node_ptr = node_weak_ptr.lock();
     if (node_ptr) {
-      remove_node(node_ptr, false);
+      attempt([this, &node_ptr]() {remove_node(node_ptr, false);});
     }
   }
 
@@ -183,7 +210,7 @@ void EventsCBGExecutor::remove_all_nodes_and_callback_groups()
   for (const auto & weak_ptr : added_cbgs_cpy) {
     auto shr_ptr = weak_ptr.lock();
     if (shr_ptr) {
-      remove_callback_group(shr_ptr, false);
+      attempt([this, &shr_ptr]() {remove_callback_group(shr_ptr, false);});
     }
   }
 }
@@ -239,6 +266,10 @@ void EventsCBGExecutor::trigger_callback_group_sync()
 
 void EventsCBGExecutor::sync_callback_groups()
 {
+  if (!needs_callback_group_resync.load(std::memory_order_acquire)) {
+    return;
+  }
+
   if (!needs_callback_group_resync.exchange(false) ) {
     return;
   }
@@ -340,19 +371,19 @@ void EventsCBGExecutor::sync_callback_groups()
 void
 EventsCBGExecutor::run(size_t this_thread_number, bool block_initially)
 {
-  (void) this_thread_number;
+  cbg_executor::Worker & worker = scheduler->get_worker(this_thread_number);
 
   while (rclcpp::ok(this->context_) && spinning.load() ) {
     if(block_initially) {
       block_initially = false;
-      scheduler->block_worker_thread();
+      scheduler->block_worker_thread(&worker, spinning);
     }
 
     sync_callback_groups();
 
     auto ready_entity = scheduler->get_next_ready_entity();
     if(!ready_entity.entity) {
-      scheduler->block_worker_thread();
+      scheduler->block_worker_thread(&worker, spinning);
       continue;
     }
 
@@ -362,6 +393,7 @@ EventsCBGExecutor::run(size_t this_thread_number, bool block_initially)
 
     ready_entity.entity->execute_function();
 
+    scheduler->suppress_thread_wakeup();
     scheduler->mark_entity_as_executed(*ready_entity.entity);
   }
 }
@@ -371,15 +403,19 @@ EventsCBGExecutor::run(
   size_t this_thread_number,
   const std::function<void(const std::exception & e)> & exception_handler)
 {
-  (void) this_thread_number;
+  cbg_executor::Worker & worker = scheduler->get_worker(this_thread_number);
 
   while (rclcpp::ok(this->context_) && spinning.load() ) {
     sync_callback_groups();
 
     auto ready_entity = scheduler->get_next_ready_entity();
     if(!ready_entity.entity) {
-      scheduler->block_worker_thread();
+      scheduler->block_worker_thread(&worker, spinning);
       continue;
+    }
+
+    if(ready_entity.moreEntitiesReady) {
+      scheduler->unblock_one_worker_thread();
     }
 
     try {
@@ -388,6 +424,7 @@ EventsCBGExecutor::run(
       exception_handler(e);
     }
 
+    scheduler->suppress_thread_wakeup();
     scheduler->mark_entity_as_executed(*ready_entity.entity);
   }
 }
@@ -410,7 +447,10 @@ void EventsCBGExecutor::spin_once_internal(std::chrono::nanoseconds timeout)
       timeout = std::chrono::hours(10000);
     }
 
-    scheduler->block_worker_thread_for(timeout);
+    // nobody else uses the worker, as only one spin function can be active
+    cbg_executor::Worker & worker = scheduler->get_worker(0);
+
+    scheduler->block_worker_thread_for(&worker, timeout, spinning);
 
     ready_entity = scheduler->get_next_ready_entity();
 
