@@ -22,14 +22,7 @@
 #include <sstream>
 #include <thread>
 
-<<<<<<< HEAD
 #include "rclcpp/rclcpp.hpp"
-=======
-#include "rclcpp/callback_group.hpp"
-#include "rclcpp/executors/multi_threaded_executor.hpp"
-#include "rclcpp/node.hpp"
-#include "rclcpp/utilities.hpp"
->>>>>>> 917c124 (Fix MultiThreadedExecutor busy wait on busy callback groups (#3395))
 
 #include "./executor_types.hpp"
 #include "./test_waitable.hpp"
