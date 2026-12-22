@@ -12,6 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <future>
 #include <memory>
 #include <vector>
 
@@ -1149,6 +1153,196 @@ TEST_F(TestServer, goals_expired_with_events_executor)
   executor.remove_node(node);
 
   ASSERT_EQ(as->get_number_of_goal_handles(), 0);
+}
+
+TEST_F(TestServer, goal_registered_before_send_goal_response)
+{
+  auto node = std::make_shared<rclcpp::Node>(
+    "goal_before_response", "/rclcpp_action/goal_before_response");
+
+  rclcpp_action::GoalResponse current_goal_response =
+    rclcpp_action::GoalResponse::ACCEPT_AND_EXECUTE;
+  std::atomic<bool> accepted_called{false};
+  using GoalHandle = rclcpp_action::ServerGoalHandle<Fibonacci>;
+  std::shared_ptr<GoalHandle> received_handle;
+
+  rcl_action_server_options_t options = rcl_action_server_get_default_options();
+  const std::chrono::milliseconds result_timeout{25};
+  options.result_timeout.nanoseconds = RCL_MS_TO_NS(result_timeout.count());
+
+  auto as = rclcpp_action::create_server<Fibonacci>(
+    node, "fibonacci",
+    [&current_goal_response](const GoalUUID &, std::shared_ptr<const Fibonacci::Goal>) {
+      return current_goal_response;
+    },
+    [](std::shared_ptr<GoalHandle>) {
+      return rclcpp_action::CancelResponse::ACCEPT;
+    },
+    [&accepted_called, &received_handle](std::shared_ptr<GoalHandle> handle) {
+      received_handle = handle;
+      accepted_called.store(true);
+    },
+    options);
+
+  auto client = node->create_client<Fibonacci::Impl::SendGoalService>(
+    "fibonacci/_action/send_goal");
+  ASSERT_TRUE(client->wait_for_service(std::chrono::seconds(20)));
+
+  rclcpp::ExecutorOptions exec_options;
+  exec_options.context = node->get_node_base_interface()->get_context();
+  rclcpp::executors::SingleThreadedExecutor executor(exec_options);
+  executor.add_node(node);
+
+  const std::vector<rclcpp_action::GoalResponse> responses_to_test{
+    rclcpp_action::GoalResponse::ACCEPT_AND_EXECUTE,
+    rclcpp_action::GoalResponse::ACCEPT_AND_DEFER,
+  };
+
+  for (size_t i = 0u; i < responses_to_test.size(); ++i) {
+    current_goal_response = responses_to_test[i];
+    accepted_called.store(false);
+    received_handle.reset();
+
+    const GoalUUID uuid{{
+      static_cast<uint8_t>(i + 1u), 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}};
+    auto request = std::make_shared<Fibonacci::Impl::SendGoalService::Request>();
+    request->goal_id.uuid = uuid;
+
+    std::atomic<bool> goal_exists_when_sending_response{false};
+    std::atomic<int> send_goal_response_calls{0};
+    {
+      auto on_send_goal_response =
+        [&goal_exists_when_sending_response, &send_goal_response_calls, &uuid](
+        const rcl_action_server_t * action_server,
+        rmw_request_id_t *,
+        const void *) -> rcl_ret_t
+        {
+          rcl_action_goal_info_t goal_info = rcl_action_get_zero_initialized_goal_info();
+          rclcpp_action::convert(uuid, &goal_info);
+          goal_exists_when_sending_response.store(
+            rcl_action_server_goal_exists(action_server, &goal_info));
+          send_goal_response_calls.fetch_add(1);
+          return RCL_RET_TIMEOUT;
+        };
+      auto mock = mocking_utils::patch(
+        "lib:rclcpp_action", rcl_action_send_goal_response, on_send_goal_response);
+
+      auto timed_out_future = client->async_send_request(request);
+      auto wait_start = std::chrono::steady_clock::now();
+      while (send_goal_response_calls.load() == 0 &&
+        std::chrono::steady_clock::now() - wait_start < std::chrono::seconds(5))
+      {
+        executor.spin_some();
+        rclcpp::sleep_for(std::chrono::milliseconds(10));
+      }
+      client->remove_pending_request(timed_out_future);
+    }
+
+    EXPECT_EQ(1, send_goal_response_calls.load());
+    EXPECT_TRUE(goal_exists_when_sending_response.load());
+    EXPECT_FALSE(accepted_called.load());
+
+    // Wait for the unacknowledged goal to be cleaned up via result_timeout expiration
+    auto expire_start = std::chrono::steady_clock::now();
+    while (as->get_number_of_goal_handles() != 0u &&
+      std::chrono::steady_clock::now() - expire_start < std::chrono::seconds(5))
+    {
+      executor.spin_some();
+      rclcpp::sleep_for(std::chrono::milliseconds(10));
+    }
+    ASSERT_EQ(0u, as->get_number_of_goal_handles());
+
+    // Retrying with the same UUID must succeed now that the aborted goal expired
+    auto retry_future = client->async_send_request(request);
+    ASSERT_EQ(
+      rclcpp::FutureReturnCode::SUCCESS,
+      executor.spin_until_future_complete(retry_future, std::chrono::seconds(5)));
+    EXPECT_TRUE(retry_future.get()->accepted);
+    EXPECT_TRUE(accepted_called.load());
+    ASSERT_NE(nullptr, received_handle);
+
+    if (current_goal_response == rclcpp_action::GoalResponse::ACCEPT_AND_DEFER) {
+      received_handle->execute();
+    }
+    received_handle->succeed(std::make_shared<Fibonacci::Result>());
+    received_handle.reset();
+
+    auto cleanup_start = std::chrono::steady_clock::now();
+    while (as->get_number_of_goal_handles() != 0u &&
+      std::chrono::steady_clock::now() - cleanup_start < std::chrono::seconds(5))
+    {
+      executor.spin_some();
+      rclcpp::sleep_for(std::chrono::milliseconds(10));
+    }
+    ASSERT_EQ(0u, as->get_number_of_goal_handles());
+  }
+}
+
+TEST_F(TestServer, reentrant_get_result_after_goal_response)
+{
+  auto server_node = std::make_shared<rclcpp::Node>(
+    "reentrant_race_server", "/rclcpp_action/reentrant_race");
+  auto client_node = std::make_shared<rclcpp::Node>(
+    "reentrant_race_client", "/rclcpp_action/reentrant_race");
+
+  const std::vector<int32_t> expected_sequence{1, 2, 3};
+  auto callback_group = server_node->create_callback_group(
+    rclcpp::CallbackGroupType::Reentrant);
+  using GoalHandle = rclcpp_action::ServerGoalHandle<Fibonacci>;
+
+  auto as = rclcpp_action::create_server<Fibonacci>(
+    server_node, "fibonacci",
+    [](const GoalUUID &, std::shared_ptr<const Fibonacci::Goal>) {
+      return rclcpp_action::GoalResponse::ACCEPT_AND_EXECUTE;
+    },
+    [](std::shared_ptr<GoalHandle>) {
+      return rclcpp_action::CancelResponse::ACCEPT;
+    },
+    [&expected_sequence](std::shared_ptr<GoalHandle> goal) {
+      auto result = std::make_shared<Fibonacci::Result>();
+      result->sequence = expected_sequence;
+      goal->succeed(result);
+    },
+    rcl_action_server_get_default_options(),
+    callback_group);
+  (void)as;
+
+  auto send_goal_client = client_node->create_client<Fibonacci::Impl::SendGoalService>(
+    "fibonacci/_action/send_goal");
+  auto get_result_client = client_node->create_client<Fibonacci::Impl::GetResultService>(
+    "fibonacci/_action/get_result");
+
+  rclcpp::ExecutorOptions exec_options;
+  exec_options.context = server_node->get_node_base_interface()->get_context();
+  rclcpp::executors::MultiThreadedExecutor executor(exec_options, size_t{4});
+  executor.add_node(server_node);
+  executor.add_node(client_node);
+  std::thread spin_thread([&executor]() {executor.spin();});
+  RCPPUTILS_SCOPE_EXIT(
+  {
+    executor.cancel();
+    spin_thread.join();
+  });
+
+  ASSERT_TRUE(send_goal_client->wait_for_service(std::chrono::seconds(20)));
+  ASSERT_TRUE(get_result_client->wait_for_service(std::chrono::seconds(20)));
+
+  for (uint8_t i = 0; i < 20; ++i) {
+    const GoalUUID uuid{{i, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150}};
+    auto goal_req = std::make_shared<Fibonacci::Impl::SendGoalService::Request>();
+    goal_req->goal_id.uuid = uuid;
+    auto goal_future = send_goal_client->async_send_request(goal_req);
+    ASSERT_EQ(std::future_status::ready, goal_future.wait_for(std::chrono::seconds(20)));
+    ASSERT_TRUE(goal_future.get()->accepted);
+
+    auto result_req = std::make_shared<Fibonacci::Impl::GetResultService::Request>();
+    result_req->goal_id.uuid = uuid;
+    auto result_future = get_result_client->async_send_request(result_req);
+    ASSERT_EQ(std::future_status::ready, result_future.wait_for(std::chrono::seconds(20)));
+    auto result_resp = result_future.get();
+    EXPECT_EQ(action_msgs::msg::GoalStatus::STATUS_SUCCEEDED, result_resp->status);
+    EXPECT_EQ(expected_sequence, result_resp->result.sequence);
+  }
 }
 
 
