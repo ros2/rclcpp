@@ -3,8 +3,8 @@ Changelog for package rclcpp_action
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 
-Forthcoming
------------
+33.3.0 (2026-12-23)
+-------------------
 * Document rclcpp_action with rosdoc2 (`#3516 <https://github.com/ros2/rclcpp/issues/3516>`_)
   Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
 * fix(rclcpp_action): accept goal before sending goal response (`#3497 <https://github.com/ros2/rclcpp/issues/3497>`_)

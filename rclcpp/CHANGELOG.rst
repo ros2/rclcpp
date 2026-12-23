@@ -2,8 +2,8 @@
 Changelog for package rclcpp
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Forthcoming
------------
+33.3.0 (2026-12-23)
+-------------------
 * Fix use-after-free when a ParameterEventHandler callback removes itself (`#3480 <https://github.com/ros2/rclcpp/issues/3480>`_)
   Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
 * Document rclcpp with rosdoc2 (`#3515 <https://github.com/ros2/rclcpp/issues/3515>`_)
