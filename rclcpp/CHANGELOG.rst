@@ -2,8 +2,8 @@
 Changelog for package rclcpp
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Forthcoming
------------
+32.0.8 (2026-12-23)
+-------------------
 * Fix MultiThreadedExecutor busy wait on busy callback groups (`#3395 <https://github.com/ros2/rclcpp/issues/3395>`_) (`#3541 <https://github.com/ros2/rclcpp/issues/3541>`_)
   If an entity becomes ready while its mutually exclusive callback group is
   executing in another thread, the idle executor threads skipped it in

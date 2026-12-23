@@ -3,8 +3,8 @@ Changelog for package rclcpp_action
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 
-Forthcoming
------------
+32.0.8 (2026-12-23)
+-------------------
 * fix(rclcpp_action): accept goal before sending goal response (`#3497 <https://github.com/ros2/rclcpp/issues/3497>`_) (`#3539 <https://github.com/ros2/rclcpp/issues/3539>`_)
   (cherry picked from commit 394a78ca5b7e83a6d441e2741520ca9f4629f686)
   Co-authored-by: Trần Hoài Phú <162402244+TranHoaiPhu@users.noreply.github.com>
