@@ -159,13 +159,13 @@ public:
    *
    * The goal handle in the future is used to monitor the status of the goal and get the final result.
    *
-   * If callbacks were set in @param options, you will receive callbacks, as long as you hold a reference
+   * If callbacks were set in `options`, you will receive callbacks, as long as you hold a reference
    * to the shared pointer contained in the returned future, or rclcpp_action::Client is destroyed. Dropping
    * the shared pointer to the goal handle will not cancel the goal. In order to cancel it, you must explicitly
    * call async_cancel_goal.
    *
    * WARNING this method has inconsistent behaviour and a memory leak bug.
-   * If you set the result callback in @param options, the handle will be self referencing, and you will receive
+   * If you set the result callback in `options`, the handle will be self referencing, and you will receive
    * callbacks even though you do not hold a reference to the shared pointer. In this case, the self reference will
    * be deleted if the result callback was received. If there is no result callback, there will be a memory leak.
    *
@@ -256,10 +256,17 @@ public:
     return future;
   }
 
-  /// Asynchronously get the result for an active goal.
+  /// Asynchronously get the result for a goal.
   /**
-   * \throws exceptions::UnknownGoalHandleError If the goal unknown or already reached a terminal
-   *   state, or if there was an error requesting the result.
+   * The goal can still be running, or have already finished on the server, as long as this
+   * client hasn't received its result yet.
+   *
+   * \throws exceptions::UnknownGoalHandleError If the goal is not known to this client.
+   *   This also happens once this client has received the result of the goal, for example
+   *   after an earlier call to this function or with SendGoalOptions::result_callback:
+   *   keep the future returned by the first call to get the result again.
+   * \throws exceptions::UnawareGoalHandleError If an earlier request for the result could not
+   *   be sent.
    * \param[in] goal_handle The goal handle for which to get the result.
    * \param[in] result_callback Optional callback that is called when the result is received.
    * \return A future that is set to the goal result when the goal is finished.
