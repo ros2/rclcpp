@@ -616,6 +616,42 @@ TEST(TestIntraProcessManager, releases_matched_publisher_outside_the_lock) {
   EXPECT_FALSE(ipm.matches_any_publishers(&gid));
 }
 
+TEST(TestIntraProcessManager, add_subscription_releases_publisher_outside_the_lock) {
+  using IntraProcessManagerT = rclcpp::experimental::IntraProcessManager;
+  using MessageT = rcl_interfaces::msg::Log;
+  using PublisherT = rclcpp::mock::Publisher<MessageT>;
+  using SubscriptionIntraProcessT = rclcpp::experimental::mock::SubscriptionIntraProcess<MessageT>;
+  using PublisherWeakPtr = rclcpp::mock::PublisherBaseForMatchingTest::WeakPtr;
+
+  IntraProcessManagerT ipm;
+  uint64_t publisher_id = 0;
+  std::future<void> removal;
+  bool removed_before_destruction_finished = false;
+
+  auto publisher = std::shared_ptr<PublisherT>(
+    new PublisherT("topic", rclcpp::QoS(10)),
+    [&](PublisherT * released_publisher) {
+      // Request the write lock from another thread to keep the regression bounded.
+      removal = std::async(std::launch::async, [&] {ipm.remove_publisher(publisher_id);});
+      const auto status = removal.wait_for(std::chrono::seconds(5));
+      removed_before_destruction_finished = status == std::future_status::ready;
+      delete released_publisher;
+    });
+  publisher_id = ipm.add_publisher(publisher);
+
+  // Drop the external owner right after matching acquires its reference, so that
+  // add_subscription() becomes the last owner of the publisher.
+  PublisherWeakPtr::after_lock = [&] {publisher.reset();};
+  auto subscription = std::make_shared<SubscriptionIntraProcessT>("topic", rclcpp::QoS(10));
+  ipm.template add_subscription<MessageT>(subscription);
+  PublisherWeakPtr::after_lock = nullptr;
+  EXPECT_EQ(nullptr, publisher);
+  removal.get();
+
+  EXPECT_TRUE(removed_before_destruction_finished);
+  EXPECT_EQ(0u, ipm.get_subscription_count(publisher_id));
+}
+
 /*
  * This tests the minimal usage of the class where there is a single subscription per publisher:
  * - Publishes a unique_ptr message with a subscription requesting ownership.

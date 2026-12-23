@@ -134,6 +134,9 @@ public:
   add_subscription(
     const rclcpp::experimental::SubscriptionIntraProcessBase::SharedPtr & subscription)
   {
+    // Keep the publishers alive until after releasing the lock. If one of them became the last
+    // owner, its destructor would call remove_publisher(), which locks the mutex as well.
+    std::vector<rclcpp::PublisherBase::SharedPtr> publishers;
     std::unique_lock<std::shared_timed_mutex> lock(mutex_);
 
     uint64_t sub_id = IntraProcessManager::get_next_unique_id();
@@ -146,6 +149,7 @@ public:
       if (!publisher) {
         continue;
       }
+      publishers.push_back(publisher);
       if (can_communicate(publisher, subscription)) {
         uint64_t pub_id = pair.first;
         insert_sub_id_for_pub(sub_id, pub_id, subscription->use_take_shared_method());

@@ -124,6 +124,8 @@ IntraProcessManager::add_generic_subscription(
             "add_generic_subscription() requires a GenericSubscriptionIntraProcessBuffer");
   }
 
+  // Keep the publishers alive until after releasing the lock, see add_subscription().
+  std::vector<rclcpp::PublisherBase::SharedPtr> publishers;
   std::unique_lock<std::shared_timed_mutex> lock(mutex_);
 
   uint64_t sub_id = IntraProcessManager::get_next_unique_id();
@@ -137,6 +139,7 @@ IntraProcessManager::add_generic_subscription(
     if (!publisher) {
       continue;
     }
+    publishers.push_back(publisher);
     if (!can_communicate_generic(publisher, sub_id, subscription)) {
       continue;
     }
