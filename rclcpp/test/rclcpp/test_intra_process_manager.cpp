@@ -14,7 +14,11 @@
 
 #include <gmock/gmock.h>
 
+#include <chrono>
 #include <cstdint>
+#include <cstring>
+#include <functional>
+#include <future>
 #include <memory>
 #include <string>
 #include <utility>
@@ -161,7 +165,15 @@ public:
   explicit PublisherBase(rclcpp::QoS qos = rclcpp::QoS(10))
   : qos_profile(qos),
     topic_name("topic")
-  {}
+  {
+    // Initialize a mock GID with unique data based on this pointer
+    gid_.implementation_identifier = "mock_rmw";
+    auto ptr_value = reinterpret_cast<std::uintptr_t>(this);
+    for (size_t i = 0; i < RMW_GID_STORAGE_SIZE; ++i) {
+      gid_.data[i] = (i < sizeof(ptr_value)) ?
+        static_cast<uint8_t>((ptr_value >> (i * 8)) & 0xFF) : 0;
+    }
+  }
 
   virtual ~PublisherBase()
   {}
@@ -191,24 +203,53 @@ public:
     return qos_profile.durability() == rclcpp::DurabilityPolicy::TransientLocal;
   }
 
+  const rmw_gid_t &
+  get_gid() const
+  {
+    return gid_;
+  }
+
   bool
   operator==(const rmw_gid_t & gid) const
   {
-    (void)gid;
-    return false;
+    return std::memcmp(gid.data, gid_.data, RMW_GID_STORAGE_SIZE) == 0;
   }
 
   bool
   operator==(const rmw_gid_t * gid) const
   {
-    (void)gid;
-    return false;
+    return gid != nullptr && *this == *gid;
   }
 
   rclcpp::QoS qos_profile;
   std::string topic_name;
   uint64_t intra_process_publisher_id_;
   IntraProcessManagerWeakPtr weak_ipm_;
+  rmw_gid_t gid_;
+};
+
+struct PublisherBaseForMatchingTest
+{
+  using SharedPtr = PublisherBase::SharedPtr;
+
+  struct WeakPtr : public PublisherBase::WeakPtr
+  {
+    using Base = PublisherBase::WeakPtr;
+    using Base::Base;
+    using Base::operator=;
+
+    inline static thread_local std::function<void()> after_lock;
+
+    SharedPtr lock() const
+    {
+      auto publisher = Base::lock();
+      if (publisher && after_lock) {
+        auto callback = std::exchange(after_lock, nullptr);
+        callback();
+      }
+      return publisher;
+    }
+  };
 };
 
 template<typename T, typename Alloc = std::allocator<void>>
@@ -394,7 +435,7 @@ public:
 #define RCLCPP__EXPERIMENTAL__SUBSCRIPTION_INTRA_PROCESS_BASE_HPP_
 // Force ipm to use our mock publisher class.
 #define Publisher mock::Publisher
-#define PublisherBase mock::PublisherBase
+#define PublisherBase mock::PublisherBaseForMatchingTest
 #define IntraProcessBufferBase mock::IntraProcessBufferBase
 #define IntraProcessBuffer mock::IntraProcessBuffer
 #define SubscriptionIntraProcessBase mock::SubscriptionIntraProcessBase
@@ -508,6 +549,40 @@ TEST(TestIntraProcessManager, add_pub_sub) {
   ASSERT_EQ(1u, p1_subs);
   ASSERT_EQ(0u, p2_subs);
   ASSERT_EQ(1u, p3_subs);
+}
+
+TEST(TestIntraProcessManager, releases_matched_publisher_outside_the_lock) {
+  using IntraProcessManagerT = rclcpp::experimental::IntraProcessManager;
+  using PublisherT = rclcpp::mock::Publisher<rcl_interfaces::msg::Log>;
+  using PublisherWeakPtr = rclcpp::mock::PublisherBaseForMatchingTest::WeakPtr;
+
+  IntraProcessManagerT ipm;
+  uint64_t publisher_id = 0;
+  std::future<void> removal;
+  bool removed_before_destruction_finished = false;
+
+  auto publisher = std::shared_ptr<PublisherT>(
+    new PublisherT(rclcpp::QoS(10)),
+    [&](PublisherT * released_publisher) {
+      // Request the write lock from another thread to keep the regression bounded.
+      removal = std::async(std::launch::async, [&] {ipm.remove_publisher(publisher_id);});
+      const auto status = removal.wait_for(std::chrono::seconds(5));
+      removed_before_destruction_finished = status == std::future_status::ready;
+      delete released_publisher;
+    });
+  publisher_id = ipm.add_publisher(publisher);
+  const auto gid = publisher->get_gid();
+
+  // Drop the external owner immediately after matching acquires its reference.
+  PublisherWeakPtr::after_lock = [&] {publisher.reset();};
+  EXPECT_TRUE(ipm.matches_any_publishers(&gid));
+  PublisherWeakPtr::after_lock = nullptr;
+  EXPECT_EQ(nullptr, publisher);
+  publisher.reset();
+  removal.get();
+
+  EXPECT_TRUE(removed_before_destruction_finished);
+  EXPECT_FALSE(ipm.matches_any_publishers(&gid));
 }
 
 /*
