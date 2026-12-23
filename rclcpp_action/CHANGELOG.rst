@@ -3,6 +3,29 @@ Changelog for package rclcpp_action
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 
+Forthcoming
+-----------
+* Document rclcpp_action with rosdoc2 (`#3516 <https://github.com/ros2/rclcpp/issues/3516>`_)
+  Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+* fix(rclcpp_action): accept goal before sending goal response (`#3497 <https://github.com/ros2/rclcpp/issues/3497>`_)
+* perf: Don't lock weak_ptrs if not needed (`#3496 <https://github.com/ros2/rclcpp/issues/3496>`_)
+  This commit replaces various unneeded calls to .lock() on weak_ptrs.
+  This marginally improves performance in some scenarios.
+  Assisted-by: Claude Code:claude-opus-5-5
+  Co-authored-by: Janosch Machowinski <J.Machowinski@cellumation.com>
+* Reject goal requests with a duplicate goal ID in the action server (`#3479 <https://github.com/ros2/rclcpp/issues/3479>`_)
+  When a goal request arrived with the ID of a goal the server still tracks
+  (active, or finished and not expired yet), the server called handle_goal,
+  sent accepted = true, and then rcl_action_accept_new_goal failed, throwing
+  "Failed to accept new goal" out of spin().
+  Check the goal ID before calling the user callback and reject the request,
+  like rclpy does. ServerBase gets a goal_exists() helper wrapping
+  rcl_action_server_goal_exists, which is already used for cancel and result
+  requests.
+  Assisted-by: Claude Opus 5.5
+  Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+* Contributors: Alejandro Hernández Cordero, Ferran Pons Serra, Janosch Machowinski, Trần Hoài Phú
+
 33.2.2 (2026-12-09)
 -------------------
 

@@ -2,6 +2,222 @@
 Changelog for package rclcpp
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+Forthcoming
+-----------
+* Fix use-after-free when a ParameterEventHandler callback removes itself (`#3480 <https://github.com/ros2/rclcpp/issues/3480>`_)
+  Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+* Document rclcpp with rosdoc2 (`#3515 <https://github.com/ros2/rclcpp/issues/3515>`_)
+  Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+* Fix std::terminate when destroying a node after get_graph_event() failed (`#3482 <https://github.com/ros2/rclcpp/issues/3482>`_)
+  Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+  Co-authored-by: Alejandro Hernandez Cordero <ahcorde@gmail.com>
+* Fix starvation in mutually exclusive callback groups of the MultiThreadedExecutor (`#2702 <https://github.com/ros2/rclcpp/issues/2702>`_)
+  * Fix starvation in mutually exclusive callback groups of the MultiThreadedExecutor
+  An entity that is ready while its mutually exclusive callback group is in
+  use is skipped. The wait result is dropped before the next wait, so once
+  the group is free again all of its ready entities are found at the same
+  time and the one that comes first in the wait set is picked every time.
+  With callbacks that take longer than their period the other entities of
+  the group are never executed.
+  Remember the skipped entities in the order in which they were skipped and
+  let them go first when their callback group can be taken from again.
+  * Keep the blocked entities per callback group
+  Store the weak pointers in a variant instead of weak_ptr<void> plus a type,
+  and compare by owner instead of locking them.
+  Do not execute a blocked entity after its callback group was removed from
+  the executor, or a blocked waitable after it was removed from its callback
+  group.
+  * Erase the blocked entities of an expired callback group first
+  ---------
+* Don't empty the GetParameters reply for one uninitialized parameter (`#3470 <https://github.com/ros2/rclcpp/issues/3470>`_)
+* Fix minor issues in EventsCBGExecutor (`#3519 <https://github.com/ros2/rclcpp/issues/3519>`_)
+  * fix: EventsCBGExecutor workers were busy waiting after cancel
+  release_all_worker_threads() marked the queue of blocked workers as
+  released, and this mark was never reset. After the first cancel(), no
+  worker was able to block any more. If the executor was spun again, all
+  workers were polling the scheduler, and each of them used a full core.
+  The mark is removed. The workers check the cancel flag of the executor
+  instead, under the lock that is also taken to release them. A worker
+  that is about to block is therefore either found in the queue by
+  release_all_worker_threads(), or it sees the flag that was set before.
+  Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+  * fix: Use after free of the workers in EventsCBGExecutor
+  The workers were located on the stack of the spinning threads. A thread
+  that wakes up a worker takes it out of the queue of blocked workers, and
+  notifies it after all locks were released. The worker was able to return
+  and to get destroyed in between:
+  - In spin_once(), if the timeout elapsed at the same time.
+  - In spin(), if the worker observed the wakeup before the notification
+  was sent, and the executor was canceled.
+  The workers are owned by the scheduler now, and stay valid as long as the
+  executor exists. Therefore the notification is still sent without holding
+  the mutex of the worker, and unblock_thread_safe() is not needed any more.
+  As the worker of spin_once() is reused, a timed block waits for the
+  pending wakeup, if somebody else took the worker out of the queue.
+  Otherwise the wakeup would hit the next call that blocks this worker.
+  Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+  * fix: Data race on the guard condition callbacks of EventsCBGExecutor
+  The callbacks of the notify guard conditions of the nodes point into
+  the vector that sync_callback_groups() clears and fills again. The
+  callbacks stayed registered while the vector was cleared. A guard
+  condition that was triggered by another thread in the meantime,
+  accessed an entry that was destroyed, or just being constructed.
+  The callbacks are removed now before the vector is cleared. Triggers
+  that happen until the callback is registered again are not lost, as
+  the guard condition counts them, and reports them to the new callback.
+  Found by ThreadSanitizer with the test
+  spin_once_timeout_races_with_wakeup.
+  Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+  * test: Skip no_busy_waiting_after_cancel on Windows
+  The test measures the CPU time of the process with std::clock(). On
+  Windows std::clock() returns the wall clock time instead, so the test
+  always measured the 300 ms it was sleeping, and failed.
+  Also documented that the test measures the CPU time, and is therefore
+  expected to work on slow or overloaded runners.
+  Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+  ---------
+  Co-authored-by: Janosch Machowinski <J.Machowinski@cellumation.com>
+  Co-authored-by: Claude Fable 5.2 <noreply@anthropic.com>
+* Avoid publisher destruction under the intra-process manager lock in add_subscription (`#3509 <https://github.com/ros2/rclcpp/issues/3509>`_)
+  Same deadlock as `#3478 <https://github.com/ros2/rclcpp/issues/3478>`_, in add_subscription() and add_generic_subscription():
+  a publisher promoted from its weak_ptr while mutex\_ is held exclusively can
+  become the last owner. Its destructor then calls remove_publisher(), which
+  locks mutex\_ again. Keep the promoted publishers until after unlocking.
+  Assisted-by: Claude Code:claude-opus-5-5
+* Fix EventsCBGExecutor shutdown hang with sim time before first /clock (`#3500 <https://github.com/ros2/rclcpp/issues/3500>`_)
+  * Fix EventsCBGExecutor shutdown hang with sim time
+  With use_sim_time, a ROS time timer created before the first /clock
+  left the EventsCBGExecutor timer thread blocked in
+  Clock::wait_until_started(). That wait only wakes on a clock sample or
+  on its own shutdown callback, which runs after the executor's callback.
+  The executor's callback joins the timer thread, so the context shutdown
+  never finished and spin() never returned on SIGINT or SIGTERM.
+  Destroying the executor hung the same way, since nothing woke the
+  thread before the join in TimerQueue::stop().
+  Drop the separate wait. The clock waiter used right after it already
+  wakes on every ROS time jump, including the first sample, and it is
+  woken by TimerQueue::stop() and by the shutdown of the executor's
+  context.
+  Fixes `#3494 <https://github.com/ros2/rclcpp/issues/3494>`_
+  * Move sim time shutdown tests to all executors
+  Move the two tests for a ROS time timer created before the clock has
+  started out of test_events_cbg_executor_shutdown.cpp into the typed
+  TestExecutors suite, so they run for every executor type.
+  * Avoid deprecation warning in executor test
+  Create the executor in destructionCompletesWithRosTimeNotStarted with
+  plain new and delete instead of std::make_unique. A smart pointer to
+  the deprecated EventsExecutor is the likely source of the new
+  deprecation warning on Windows, as in `#2692 <https://github.com/ros2/rclcpp/issues/2692>`_.
+  ---------
+* perf: Don't lock weak_ptrs if not needed (`#3496 <https://github.com/ros2/rclcpp/issues/3496>`_)
+  This commit replaces various unneeded calls to .lock() on weak_ptrs.
+  This marginally improves performance in some scenarios.
+  Assisted-by: Claude Code:claude-opus-5-5
+  Co-authored-by: Janosch Machowinski <J.Machowinski@cellumation.com>
+* EventsCBGExecutor: clear the entity caches before RegisteredEntityCache's members go (`#3504 <https://github.com/ros2/rclcpp/issues/3504>`_)
+  The cache entries run their remove callbacks when destroyed, and the timer
+  and waitable ones use timer_manager. As member destructors they ran after
+  timer_manager, which is declared later, was already destroyed.
+  MemorySanitizer reports this (use-after-dtor) in
+  test_events_cbg_executor_shutdown and test_events_cbg_executor_timer_removal.
+  Clear the caches in the destructor body instead.
+* `GenericSubscription` support in `IntraProcessManager` - (AKA real IPC support for Rosbag2 Recorder and alike) (`#3083 <https://github.com/ros2/rclcpp/issues/3083>`_)
+  * Add intra-process support for GenericSubscription
+  GenericSubscription (used e.g. by the rosbag2 recorder) can now receive
+  messages from intra-process publishers in the same context, without going
+  through the middleware.
+  - IntraProcessManager keeps generic subscriptions apart from typed ones.
+  Messages published intra-process are serialized once, in the publishing
+  thread, only when at least one generic subscription is matched, and
+  shared among them; owning subscriptions get a copy. Typed publish paths
+  are unchanged.
+  - Transient local publisher buffers are replayed, serialized, to
+  late-joining generic subscriptions.
+  - Generic subscriptions are counted in get_subscription_count() and
+  lowest_available_capacity().
+  - GenericSubscription falls back to the middleware with a warning when its
+  QoS is not usable intra-process (keep all, or depth 0), instead of
+  throwing: rosbag2 requests keep all when publishers offer depth 1.
+  - enable/disable_callbacks() are forwarded to the intra-process waitable.
+  * Initialize intra-process message info timestamps
+  rmw_message_info_t was left uninitialized: neither received_timestamp nor
+  source_timestamp was set. rosbag2 records both, so bags recorded
+  intra-process would get garbage timestamps. Set both to the delivery time.
+  * Test GenericSubscription intra-process communication
+  Dedicated tests check delivery happens intra-process and exactly once
+  (the previous ones also passed through the middleware), plus shared/owning
+  subscriptions, typed+generic, type adapters, transient local late joiners,
+  capacity, keep-all fallback, disabled callbacks and lifetimes.
+  test_generic_pubsub is back to upstream.
+  * Keep the 2-argument IntraProcessManager::add_publisher() overload
+  Adding a defaulted third parameter removed the existing symbol and broke
+  the ABI. The serialized buffer snapshot now goes through a separate
+  3-argument overload, and the original one forwards to it. Publishers
+  built against an older rclcpp keep linking, and take the fallback in
+  add_generic_subscription() (no transient local replay to generic
+  subscriptions).
+  * Drop intra-process duplicates in SubscriptionBase::take_serialized()
+  GenericSubscription filtered the middleware copy of intra-process
+  messages only in handle_serialized_message(), so callers that take
+  directly (e.g. a WaitSet with take_serialized()) received every
+  intra-process message twice. Apply the same check as take_type_erased()
+  and update the docstring.
+  * Check the message type when matching generic subscriptions intra-process
+  can_communicate() compares only topic name and QoS. A typed subscription
+  with another message type is rejected when the message is cast, but a
+  generic subscription would silently get serialized messages of another
+  type. add_generic_subscription() now takes the subscription's type
+  support, and a publisher is matched only if both type hashes are equal
+  (or if either type support has no hash). PublisherBase gets
+  get_message_type_support_handle(), as SubscriptionBase has.
+  * Move serialized messages when replaying transient local buffers
+  SerializedBufferSnapshotFn returns unique_ptrs: each message is
+  serialized for the replay anyway, so it can be moved into the
+  subscription's buffer instead of being copied once more.
+  * Skip the generic subscription lookup when there are none
+  Publishers skip the hash lookup on every intra-process publish when no
+  generic subscription is matched to any publisher.
+  * Append the new IntraProcessManager members after the existing ones
+  Existing member offsets stay the same.
+  * Update the create_generic_subscription() options docstring
+  It listed publisher options; list the subscription options that
+  GenericSubscription respects, as in its constructor docstring.
+  * Test more GenericSubscription intra-process cases
+  - const SerializedMessage & callbacks
+  - GenericPublisher and GenericSubscription on an intra-process node:
+  delivered once, through the middleware
+  - incompatible QoS: not matched intra-process (skipped if the
+  middleware considers the profiles compatible)
+  - another message type on the same topic: not matched intra-process
+  (skipped if the middleware rejects two types on one topic)
+  - take_serialized() with a wait set drops the middleware copy of
+  intra-process messages
+  * Work around libabigail 2.9 crash on rosidl_message_type_support_t
+  Use the elaborated `struct rosidl_message_type_support_t` type specifier in `IntraProcessManager::add_generic_subscription()` and `get_type_hash()` so GCC emits the same DWARF structure type as `rolling` rather than the self-typedef. This avoids triggering a null-pointer dereference in `libabigail` 2.9 (`abidiff`) during suppression evaluation, while keeping the C++ API and mangled ABI symbol identical.
+  ---------
+  Co-authored-by: William Woodall <william@osrfoundation.org>
+  Co-authored-by: William Woodall <wjwwood@google.com>
+* Fix INT64_MIN UB and overflow check bypasses in rclcpp::Duration (`#3477 <https://github.com/ros2/rclcpp/issues/3477>`_)
+  Fixes four arithmetic boundary bugs in rclcpp/src/rclcpp/duration.cpp:
+  1. Avoid undefined behavior from std::abs(INT64_MIN) in
+  bounds_check_duration_sum(), bounds_check_duration_difference(), and
+  bounds_check_duration_scale() by computing the unsigned magnitude via
+  safe_abs_int64().
+  2. Prevent uint64_t wraparound in bounds_check_duration_sum() and
+  bounds_check_duration_difference() (abs_lhs + abs_rhs wrapped to 0 for
+  INT64_MIN + INT64_MIN, silently bypassing std::underflow_error).
+  3. Include lhsns == 0 in bounds_check_duration_difference() (lhsns >= 0 &&
+  rhsns < 0) so Duration(0ns) - Duration(INT64_MIN) throws
+  std::overflow_error instead of overflowing signed subtraction.
+  4. Handle abs_scale == 1.0 && abs_dns > max && scale < 0 in
+  bounds_check_duration_scale() so Duration(INT64_MIN) * (-1.0) throws
+  std::overflow_error instead of overflowing float-to-int64 conversion.
+  Adds regression checks in TestDuration.overflows (test_duration.cpp) and
+  verifies all 12 tests pass under -fsanitize=address,undefined
+  -fno-sanitize-recover=all.
+* Avoid publisher destruction under the intra-process manager lock (`#3478 <https://github.com/ros2/rclcpp/issues/3478>`_)
+* Contributors: Alejandro Hernández Cordero, Ferran Pons Serra, Fruiticecake, HarunTeper, Janosch Machowinski, Mario Gini, Michael Carroll, Patrick Roncagliolo, Sudarshan Sridhar, yinzeq
+
 33.2.2 (2026-12-09)
 -------------------
 * Include <exception> for std::exception_ptr in exceptions.hpp (`#3475 <https://github.com/ros2/rclcpp/issues/3475>`_)
