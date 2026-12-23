@@ -14,11 +14,13 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
 #include <functional>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -27,6 +29,7 @@
 #include "rcl/remap.h"
 #include "rclcpp/event.hpp"
 #include "rclcpp/exceptions.hpp"
+#include "rclcpp/graph_listener.hpp"
 #include "rclcpp/node.hpp"
 #include "rclcpp/node_interfaces/node_base.hpp"
 #include "rclcpp/node_interfaces/node_graph.hpp"
@@ -187,6 +190,78 @@ TEST_F(TestNodeGraph, construct_from_node)
   auto event = node()->get_node_graph_interface()->get_graph_event();
   EXPECT_NE(nullptr, event);
   EXPECT_LE(1u, node_graph()->count_graph_users());
+}
+
+TEST_F(TestNodeGraph, get_graph_event_after_shutdown)
+{
+  // Use a separate context, so the one shared by the other tests is not shut down.
+  auto context = std::make_shared<rclcpp::Context>();
+  context->init(0, nullptr);
+  auto node = std::make_shared<rclcpp::Node>(
+    "graph_event_after_shutdown", rclcpp::NodeOptions().context(context));
+  context->shutdown("test");
+
+  // The graph listener is shut down with the context, so the node cannot be added to it.
+  EXPECT_THROW(
+    node->get_node_graph_interface()->get_graph_event(),
+    rclcpp::graph_listener::GraphListenerShutdownError);
+  // The node is still not added, so the next call tries again and fails the same way.
+  EXPECT_THROW(
+    node->get_node_graph_interface()->get_graph_event(),
+    rclcpp::graph_listener::GraphListenerShutdownError);
+
+  // The node was never added to the graph listener, so destroying it must not fail.
+  EXPECT_NO_THROW(node.reset());
+}
+
+TEST_F(TestNodeGraph, concurrent_first_get_graph_event)
+{
+  // Use a separate context, so the graph listener only sees the nodes of this test.
+  auto context = std::make_shared<rclcpp::Context>();
+  context->init(0, nullptr);
+  auto graph_listener = context->get_graph_listener();
+
+  constexpr size_t kNumThreads = 8;
+  constexpr size_t kNumRounds = 20;
+  for (size_t round = 0; round < kNumRounds; ++round) {
+    auto node = std::make_shared<rclcpp::Node>(
+      "concurrent_first_get_graph_event", rclcpp::NodeOptions().context(context));
+    auto node_graph = node->get_node_graph_interface();
+
+    // All threads make the first get_graph_event() call at the same time: one of them adds
+    // the node to the graph listener, the others get NodeAlreadyAddedError internally.
+    std::atomic<bool> go{false};
+    std::atomic<size_t> failures{0};
+    std::vector<std::thread> threads;
+    for (size_t i = 0; i < kNumThreads; ++i) {
+      threads.emplace_back(
+        [&go, &failures, &node_graph]() {
+          while (!go) {
+            std::this_thread::yield();
+          }
+          try {
+            node_graph->get_graph_event();
+          } catch (...) {
+            ++failures;
+          }
+        });
+    }
+    go = true;
+    for (auto & thread : threads) {
+      thread.join();
+    }
+
+    EXPECT_EQ(0u, failures.load());
+    auto * node_graph_ptr = node_graph.get();
+    EXPECT_TRUE(graph_listener->has_node(node_graph_ptr));
+
+    // The node was added exactly once, so it is removed from the graph listener on destruction.
+    node_graph.reset();
+    node.reset();
+    EXPECT_FALSE(graph_listener->has_node(node_graph_ptr));
+  }
+
+  context->shutdown("test done");
 }
 
 TEST_F(TestNodeGraph, get_topic_names_and_types)
