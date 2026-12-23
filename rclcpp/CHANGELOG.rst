@@ -2,6 +2,33 @@
 Changelog for package rclcpp
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+Forthcoming
+-----------
+* Fix MultiThreadedExecutor busy wait on busy callback groups (`#3395 <https://github.com/ros2/rclcpp/issues/3395>`_) (`#3541 <https://github.com/ros2/rclcpp/issues/3541>`_)
+  If an entity becomes ready while its mutually exclusive callback group is
+  executing in another thread, the idle executor threads skipped it in
+  get_next_ready_executable() but kept it in their wait set. Level-triggered
+  entities (e.g. a subscription with queued data, or a waitable that
+  re-triggers its guard condition) then woke the wait set immediately, so the
+  idle threads busy waited until the callback group was released.
+  build_entities_collection() already excludes callback groups that cannot be
+  taken from, but nothing requested a rebuild when this happened. Request a
+  rebuild whenever a ready entity is skipped because of its callback group;
+  the group is added back by the rebuild that follows the interrupt guard
+  condition triggered once the group is released.
+  This was the cause of the flaky TestBusyWaiting/MultiThreadedExecutor.test_spin
+  failures in nightly_linux_repeated. Adds a deterministic regression test.
+  (cherry picked from commit 917c1240535e18fe2201c20326eae26e1e477e5b)
+  Co-authored-by: Michael Carroll <mjcarroll.oss@gmail.com>
+* Avoid publisher destruction under the intra-process manager lock (`#3478 <https://github.com/ros2/rclcpp/issues/3478>`_) (`#3517 <https://github.com/ros2/rclcpp/issues/3517>`_)
+  (cherry picked from commit bb22de5e3823ed8a60de8f3beed528ac9efce267)
+  Co-authored-by: yinzeq <95479167+yinzeq@users.noreply.github.com>
+* Include <exception> for std::exception_ptr in exceptions.hpp (backport `#3475 <https://github.com/ros2/rclcpp/issues/3475>`_) (`#3476 <https://github.com/ros2/rclcpp/issues/3476>`_)
+  (cherry picked from commit 0eac803bcf1e8145b70d59d6955656a721291c63)
+  Co-authored-by: Michael Carroll <mjcarroll.oss@gmail.com>
+  Co-authored-by: Chris Lalancette <clalancette@gmail.com>
+* Contributors: mergify[bot]
+
 32.0.7 (2026-12-10)
 -------------------
 * Include ``<new>`` for ``std::bad_alloc`` in ``exceptions.hpp`` (`#3472 <https://github.com/ros2/rclcpp/issues/3472>`_) (`#3474 <https://github.com/ros2/rclcpp/issues/3474>`_)
