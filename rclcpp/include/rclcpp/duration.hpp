@@ -131,6 +131,11 @@ public:
   seconds() const;
 
   /// Create a duration object from a floating point number representing seconds
+  /**
+   * \throws std::runtime_error if seconds is not finite.
+   * \throws std::overflow_error if the nanosecond count exceeds INT64_MAX.
+   * \throws std::underflow_error if the nanosecond count is below INT64_MIN.
+   */
   static Duration
   from_seconds(double seconds);
 
