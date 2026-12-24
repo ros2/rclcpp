@@ -29,6 +29,7 @@
 #include "rcpputils/scope_exit.hpp"
 
 #include "action_msgs/msg/goal_status_array.hpp"
+#include "rclcpp/detail/callback_gate.hpp"
 #include "rclcpp/exceptions.hpp"
 #include "rclcpp_action/server.hpp"
 
@@ -119,6 +120,9 @@ public:
   std::atomic<size_t> next_ready_event;
 
   rclcpp::Logger logger_;
+
+  // Every execution of a user callback must pass this gate
+  rclcpp::detail::CallbackGate callback_gate_;
 };
 
 }  // namespace rclcpp_action
@@ -410,7 +414,20 @@ ServerBase::execute_goal_request_received(
   convert(uuid, &goal_info);
 
   // Call user's callback, getting the user's response and a ros message to send back
-  auto response_pair = call_handle_goal_callback(uuid, message);
+  // The execution lasts until the accepted callback returned, otherwise disabling the callbacks in
+  // between would leave an accepted goal without anyone executing it.
+  const auto execution = pimpl_->callback_gate_.try_enter();
+  std::pair<GoalResponse, std::shared_ptr<void>> response_pair;
+  if (execution) {
+    response_pair = call_handle_goal_callback(uuid, message);
+  } else {
+    RCLCPP_DEBUG(
+      pimpl_->logger_, "Rejecting goal %s, callbacks are disabled", to_string(uuid).c_str());
+    response_pair = {GoalResponse::REJECT, create_goal_rejected_response()};
+    if (!response_pair.second) {
+      return;
+    }
+  }
 
   const auto status = response_pair.first;
   const bool accepted =
@@ -587,7 +604,10 @@ ServerBase::execute_cancel_request_received(
     const rcl_action_goal_info_t & goal_info = goals.data[i];
     GoalUUID uuid;
     convert(goal_info, &uuid);
-    auto response_code = call_handle_cancel_callback(uuid);
+    auto response_code = CancelResponse::REJECT;
+    if (const auto execution = pimpl_->callback_gate_.try_enter()) {
+      response_code = call_handle_cancel_callback(uuid);
+    }
     if (CancelResponse::ACCEPT == response_code) {
       action_msgs::msg::GoalInfo cpp_info;
       cpp_info.goal_id.uuid = uuid;
@@ -686,6 +706,18 @@ ServerBase::execute_result_request_received(
       rclcpp::exceptions::throw_from_rcl_error(rcl_ret);
     }
   }
+}
+
+bool
+ServerBase::shutdown_callbacks()
+{
+  return pimpl_->callback_gate_.shutdown();
+}
+
+std::shared_ptr<void>
+ServerBase::create_goal_rejected_response()
+{
+  return nullptr;
 }
 
 size_t

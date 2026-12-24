@@ -601,6 +601,13 @@ SubscriptionBase::take_dynamic_message(
   return false;
 }
 
+bool
+SubscriptionBase::shutdown_callbacks()
+{
+  clear_on_new_message_callback();
+  return true;
+}
+
 void
 SubscriptionBase::disable_callbacks()
 {

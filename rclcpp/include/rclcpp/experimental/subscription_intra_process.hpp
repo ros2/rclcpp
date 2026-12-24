@@ -32,6 +32,8 @@
 #include "rclcpp/experimental/subscription_intra_process_buffer.hpp"
 #include "rclcpp/qos.hpp"
 #include "rclcpp/type_support_decl.hpp"
+
+#include "rcpputils/compile_warnings.hpp"
 #include "tracetools/tracetools.h"
 
 namespace rclcpp
@@ -155,12 +157,23 @@ public:
     execute_impl<SubscribedType>(data);
   }
 
+  /// \copydoc rclcpp::experimental::SubscriptionIntraProcessBase::shutdown_callbacks
+  [[nodiscard]]
+  bool shutdown_callbacks() override
+  {
+    const bool finished = SubscriptionIntraProcessBase::shutdown_callbacks();
+    return any_callback_.shutdown() && finished;
+  }
+
+  // The deprecated methods call their deprecated counterparts
+  RCPPUTILS_DEPRECATION_WARNING_OFF_START
   /// Disable callbacks from being called
   /**
     * This method will block, until any subscription's callbacks currently being executed are
     * finished.
     * This method is thread safe, and provides a safe way to atomically disable the callbacks.
     */
+  [[deprecated("use shutdown_callbacks() instead")]]
   void disable_callbacks() override
   {
     SubscriptionIntraProcessBase::disable_callbacks();
@@ -172,11 +185,13 @@ public:
     * This method is thread safe, and provides a safe way to atomically enable the callbacks
     * in a multithreaded environment.
     */
+  [[deprecated("create a new subscription after shutdown_callbacks() instead")]]
   void enable_callbacks() override
   {
     SubscriptionIntraProcessBase::enable_callbacks();
     any_callback_.enable();
   }
+  RCPPUTILS_DEPRECATION_WARNING_OFF_STOP
 
 protected:
   template<typename T>

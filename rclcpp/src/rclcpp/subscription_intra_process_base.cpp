@@ -41,6 +41,13 @@ SubscriptionIntraProcessBase::is_durability_transient_local() const
   return qos_profile_.durability() == rclcpp::DurabilityPolicy::TransientLocal;
 }
 
+bool
+SubscriptionIntraProcessBase::shutdown_callbacks()
+{
+  clear_on_ready_callback();
+  return true;
+}
+
 void
 SubscriptionIntraProcessBase::disable_callbacks()
 {

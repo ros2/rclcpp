@@ -91,6 +91,16 @@ if(BUILD_TESTING)
     )
   endif()
 
+  ament_add_gtest(test_shutdown_callbacks test/test_shutdown_callbacks.cpp TIMEOUT 180)
+  if(TARGET test_shutdown_callbacks)
+    target_link_libraries(test_shutdown_callbacks
+      ${PROJECT_NAME}
+      rcl_action::rcl_action
+      rclcpp::rclcpp
+      test_msgs::test_msgs
+    )
+  endif()
+
   ament_add_gtest(test_generic_client test/test_generic_client.cpp TIMEOUT 180)
   ament_add_test_label(test_generic_client mimick)
   if(TARGET test_generic_client)

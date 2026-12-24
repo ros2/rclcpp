@@ -386,6 +386,12 @@ endif()
 ament_add_ros_isolated_gtest(test_externally_defined_services test_externally_defined_services.cpp)
 target_link_libraries(test_externally_defined_services ${PROJECT_NAME} rcl::rcl test_msgs::test_msgs)
 
+ament_add_ros_isolated_gtest(test_shutdown_callbacks test_shutdown_callbacks.cpp
+  APPEND_LIBRARY_DIRS "${append_library_dirs}")
+if(TARGET test_shutdown_callbacks)
+  target_link_libraries(test_shutdown_callbacks ${PROJECT_NAME} test_msgs::test_msgs)
+endif()
+
 ament_add_ros_isolated_gtest(test_duration test_duration.cpp
   APPEND_LIBRARY_DIRS "${append_library_dirs}")
 if(TARGET test_duration)

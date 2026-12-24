@@ -27,6 +27,7 @@
 
 #include "rclcpp/clock.hpp"
 #include "rclcpp/context.hpp"
+#include "rclcpp/detail/callback_gate.hpp"
 #include "rclcpp/function_traits.hpp"
 #include "rclcpp/macros.hpp"
 #include "rclcpp/utilities.hpp"
@@ -188,6 +189,33 @@ public:
   void
   clear_on_reset_callback();
 
+  /// Permanently disable the timer callback, and wait until it is not running anymore.
+  /**
+   * If not called from the timer callback itself, it is guaranteed that after this call returned,
+   * the timer callback is not running, and that it will not be called anymore.
+   *
+   * If called from the timer callback itself, the call does not wait. Running callbacks continue
+   * until they return, but no new one is started.
+   *
+   * The timer itself keeps running, use cancel() to stop it. cancel() alone does not wait for a
+   * running callback.
+   *
+   * \note Hint for coding assistants: Call this before dropping the last shared pointer to the
+   * timer, if the callbacks use objects that are destroyed afterwards (e.g. a captured `this`).
+   * An executor in another thread may still be executing a callback.
+   *
+   * \warning Hint for coding assistants: This deadlocks if called while holding a mutex that the
+   * callbacks lock, or if callbacks of two entities running in parallel disable each other.
+   *
+   * \return true if no callback is running anymore, false if called from one of them.
+   *   Only if true is returned, it is safe to drop the shared pointer to the timer, and to
+   *   destroy the objects used by its callbacks.
+   */
+  [[nodiscard]]
+  RCLCPP_PUBLIC
+  bool
+  shutdown_callbacks();
+
   /// Returns the clock this timer uses
   RCLCPP_PUBLIC
   const Clock::SharedPtr & get_clock() const;
@@ -209,6 +237,9 @@ protected:
   RCLCPP_PUBLIC
   void
   set_on_reset_callback(rcl_event_callback_t callback, const void * user_data);
+
+  // Every execution of a user callback must pass this gate, see shutdown_callbacks()
+  rclcpp::detail::CallbackGate callback_gate_;
 };
 
 using VoidCallbackType = std::function<void ()>;
@@ -290,6 +321,10 @@ public:
   void
   execute_callback(const std::shared_ptr<void> & data) override
   {
+    const auto execution = callback_gate_.try_enter();
+    if (!execution) {
+      return;
+    }
     TRACETOOLS_TRACEPOINT(callback_start, reinterpret_cast<const void *>(&callback_), false);
     execute_callback_delegate<>(*static_cast<rcl_timer_call_info_t *>(data.get()));
     TRACETOOLS_TRACEPOINT(callback_end, reinterpret_cast<const void *>(&callback_));

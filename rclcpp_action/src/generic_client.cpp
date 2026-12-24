@@ -140,7 +140,9 @@ GenericClient::async_send_goal(
       if (!response_accepted) {
         promise->set_value(nullptr);
         if (options.goal_response_callback) {
-          options.goal_response_callback(nullptr);
+          if (const auto execution = this->get_callback_gate().try_enter()) {
+            options.goal_response_callback(nullptr);
+          }
         }
         return;
       }
@@ -175,7 +177,9 @@ GenericClient::async_send_goal(
       }
       promise->set_value(goal_handle);
       if (options.goal_response_callback) {
-        options.goal_response_callback(goal_handle);
+        if (const auto execution = this->get_callback_gate().try_enter()) {
+          options.goal_response_callback(goal_handle);
+        }
       }
 
       if (options.result_callback) {
@@ -465,7 +469,14 @@ GenericClient::make_result_aware(typename GenericClientGoalHandle::SharedPtr goa
         // is not copied.
         wrapped_result.result_response = response;
 
-        goal_handle->set_result(wrapped_result);
+        {
+          const auto execution = this->get_callback_gate().try_enter();
+          if (!execution) {
+            // Callbacks are disabled, only set the future
+            goal_handle->set_result_callback(ResultCallback());
+          }
+          goal_handle->set_result(wrapped_result);
+        }
 
         // If feedback message optimization is enabled, remove goal id from feedback subscription
         // content filter
@@ -528,7 +539,9 @@ GenericClient::async_cancel(
 
       promise->set_value(cancel_response);
       if (cancel_callback) {
-        cancel_callback(cancel_response);
+        if (const auto execution = this->get_callback_gate().try_enter()) {
+          cancel_callback(cancel_response);
+        }
       }
     });
   return future;

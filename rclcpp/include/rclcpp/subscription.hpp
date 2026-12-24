@@ -43,6 +43,8 @@
 #include "rclcpp/type_support_decl.hpp"
 #include "rclcpp/visibility_control.hpp"
 #include "rclcpp/waitable.hpp"
+
+#include "rcpputils/compile_warnings.hpp"
 #include "tracetools/tracetools.h"
 
 namespace rclcpp
@@ -265,15 +267,40 @@ public:
     return message_memory_strategy_->borrow_serialized_message();
   }
 
+  /// \copydoc rclcpp::SubscriptionBase::shutdown_callbacks
+  [[nodiscard]]
+  bool
+  shutdown_callbacks() override
+  {
+    bool finished = SubscriptionBase::shutdown_callbacks();
+    finished = any_callback_.shutdown() && finished;
+    if (subscription_intra_process_) {
+      finished = subscription_intra_process_->shutdown_callbacks() && finished;
+    }
+    for (const auto & [_, event_ptr] : event_handlers_) {
+      if (event_ptr) {
+        finished = event_ptr->shutdown() && finished;
+      }
+    }
+    return finished;
+  }
+
+  // The deprecated methods call their deprecated counterparts
+  RCPPUTILS_DEPRECATION_WARNING_OFF_START
   /// Disable callbacks from being called
   /**
-    * This method will block, until any subscription's callbacks provided during construction
-    * currently being executed are finished.
+    * If not called from one of the callbacks itself, this method will block, until any
+    * subscription's callbacks provided during construction currently being executed are finished.
+    *
+    * If called from one of the callbacks itself, it does not wait for the calling callback, and
+    * may not wait for others running in parallel. No new callback is started.
+    *
     * \note This method also temporary removes the on new message callback and all
     * on new event callbacks from the rmw layer to prevent them from being called. However, this
     * method will not block and wait until the currently executing on_new_[message]event callbacks
     * are finished.
     */
+  [[deprecated("use shutdown_callbacks() instead")]]
   void
   disable_callbacks() override
   {
@@ -294,6 +321,7 @@ public:
     * This method is thread safe, and provides a safe way to atomically enable the callbacks
     * in a multithreaded environment.
     */
+  [[deprecated("create a new subscription after shutdown_callbacks() instead")]]
   void
   enable_callbacks() override
   {
@@ -308,6 +336,7 @@ public:
       }
     }
   }
+  RCPPUTILS_DEPRECATION_WARNING_OFF_STOP
 
   void
   handle_message(
