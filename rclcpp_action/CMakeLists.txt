@@ -148,6 +148,15 @@ if(BUILD_TESTING)
     )
   endif()
 
+  ament_add_gtest(test_umbrella_header test/test_umbrella_header.cpp)
+  if(TARGET test_umbrella_header)
+    target_link_libraries(test_umbrella_header
+      ${PROJECT_NAME}
+      rclcpp::rclcpp
+      test_msgs::test_msgs
+    )
+  endif()
+
   ament_add_gtest(test_types test/test_types.cpp)
   if(TARGET test_types)
     target_link_libraries(test_types

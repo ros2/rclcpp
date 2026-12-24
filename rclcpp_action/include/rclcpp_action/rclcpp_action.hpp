@@ -21,6 +21,10 @@
  *   - rclcpp_action/client.hpp
  *   - rclcpp_action/create_client.hpp
  *   - rclcpp_action/client_goal_handle.hpp
+ * - Generic Action Client, for action types only known at run time
+ *   - rclcpp_action/generic_client.hpp
+ *   - rclcpp_action/create_generic_client.hpp
+ *   - rclcpp_action/generic_client_goal_handle.hpp
  * - Action Server
  *   - rclcpp_action/server.hpp
  *   - rclcpp_action/create_server.hpp
@@ -36,10 +40,16 @@
 #include "rclcpp_action/client.hpp"
 #include "rclcpp_action/client_goal_handle.hpp"
 #include "rclcpp_action/create_client.hpp"
+#include "rclcpp_action/create_generic_client.hpp"
 #include "rclcpp_action/create_server.hpp"
+#include "rclcpp_action/exceptions.hpp"
+#include "rclcpp_action/generic_client.hpp"
+#include "rclcpp_action/generic_client_goal_handle.hpp"
 #include "rclcpp_action/graph.hpp"
+#include "rclcpp_action/qos.hpp"
 #include "rclcpp_action/server.hpp"
 #include "rclcpp_action/server_goal_handle.hpp"
+#include "rclcpp_action/types.hpp"
 #include "rclcpp_action/visibility_control.hpp"
 
 #endif  // RCLCPP_ACTION__RCLCPP_ACTION_HPP_

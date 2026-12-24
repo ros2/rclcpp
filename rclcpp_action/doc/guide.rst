@@ -301,7 +301,7 @@ The generic client
 
 ``rclcpp_action::create_generic_client()`` creates a client for an action type given as a string at run time,
 for tools that don't know the type when they are compiled.
-Include ``rclcpp_action/create_generic_client.hpp``; it is not part of ``rclcpp_action/rclcpp_action.hpp``.
+It comes with ``rclcpp_action/rclcpp_action.hpp``, like the typed client.
 
 The goal is passed as a pointer to a message of the right type, with its size.
 Feedback and result come as ``const void *`` that you cast to the message type.
