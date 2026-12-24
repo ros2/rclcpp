@@ -41,6 +41,7 @@
 #include "rcl_action/action_server.h"
 #include "rcl_action/wait.h"
 #include "rclcpp_action/create_server.hpp"
+#include "rclcpp_action/qos.hpp"
 #include "rclcpp_action/server.hpp"
 #include "mocking_utils/patch.hpp"
 
@@ -642,6 +643,111 @@ TEST_F(TestServer, publish_status_accepted)
       EXPECT_EQ(action_msgs::msg::GoalStatus::STATUS_EXECUTING, status);
     }
   }
+}
+
+TEST_F(TestServer, goal_response_stamp_is_acceptance_time)
+{
+  auto node = std::make_shared<rclcpp::Node>("goal_stamp_node", "/rclcpp_action/goal_stamp");
+  const GoalUUID uuid{{1, 2, 3, 4, 5, 6, 7, 8, 9, 100, 110, 120, 13, 14, 15, 17}};
+
+  auto handle_goal = [](
+    const GoalUUID &, std::shared_ptr<const Fibonacci::Goal>)
+    {
+      return rclcpp_action::GoalResponse::ACCEPT_AND_EXECUTE;
+    };
+
+  using GoalHandle = rclcpp_action::ServerGoalHandle<Fibonacci>;
+
+  auto handle_cancel = [](std::shared_ptr<GoalHandle>)
+    {
+      return rclcpp_action::CancelResponse::REJECT;
+    };
+
+  std::shared_ptr<GoalHandle> received_handle;
+  auto handle_accepted = [&received_handle](std::shared_ptr<GoalHandle> handle)
+    {
+      received_handle = handle;
+    };
+
+  auto as = rclcpp_action::create_server<Fibonacci>(
+    node, "fibonacci",
+    handle_goal,
+    handle_cancel,
+    handle_accepted);
+  (void)as;
+
+  std::vector<action_msgs::msg::GoalStatusArray::ConstSharedPtr> received_msgs;
+  auto subscriber = node->create_subscription<action_msgs::msg::GoalStatusArray>(
+    "fibonacci/_action/status", rclcpp_action::DefaultActionStatusQoS(),
+    [&received_msgs](action_msgs::msg::GoalStatusArray::ConstSharedPtr list)
+    {
+      received_msgs.push_back(list);
+    });
+
+  auto client = node->create_client<Fibonacci::Impl::SendGoalService>(
+    "fibonacci/_action/send_goal");
+  ASSERT_TRUE(client->wait_for_service(std::chrono::seconds(20)));
+  auto request = std::make_shared<Fibonacci::Impl::SendGoalService::Request>();
+  request->goal_id.uuid = uuid;
+  auto future = client->async_send_request(request);
+
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(node);
+  ASSERT_EQ(
+    rclcpp::FutureReturnCode::SUCCESS,
+    executor.spin_until_future_complete(future, std::chrono::seconds(10)));
+  auto response = future.get();
+  ASSERT_TRUE(response->accepted);
+  EXPECT_TRUE(response->stamp.sec != 0 || response->stamp.nanosec != 0);
+
+  // The status of the goal carries the same acceptance time
+  const size_t max_tries = 10 * 1000 / 100;
+  for (size_t retry = 0; retry < max_tries && received_msgs.empty(); ++retry) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    executor.spin_some();
+  }
+  ASSERT_FALSE(received_msgs.empty());
+  const auto & goal_status = received_msgs.back()->status_list.at(0);
+  EXPECT_EQ(uuid, goal_status.goal_info.goal_id.uuid);
+  EXPECT_EQ(goal_status.goal_info.stamp, response->stamp);
+}
+
+TEST_F(TestServer, rejected_goal_response_has_zero_stamp)
+{
+  auto node = std::make_shared<rclcpp::Node>(
+    "goal_stamp_reject_node", "/rclcpp_action/goal_stamp_reject");
+  const GoalUUID uuid{{1, 2, 3, 4, 5, 6, 7, 8, 9, 100, 110, 120, 13, 14, 15, 18}};
+
+  using GoalHandle = rclcpp_action::ServerGoalHandle<Fibonacci>;
+  auto as = rclcpp_action::create_server<Fibonacci>(
+    node, "fibonacci",
+    [](const GoalUUID &, std::shared_ptr<const Fibonacci::Goal>)
+    {
+      return rclcpp_action::GoalResponse::REJECT;
+    },
+    [](std::shared_ptr<GoalHandle>)
+    {
+      return rclcpp_action::CancelResponse::REJECT;
+    },
+    [](std::shared_ptr<GoalHandle>) {});
+  (void)as;
+
+  auto client = node->create_client<Fibonacci::Impl::SendGoalService>(
+    "fibonacci/_action/send_goal");
+  ASSERT_TRUE(client->wait_for_service(std::chrono::seconds(20)));
+  auto request = std::make_shared<Fibonacci::Impl::SendGoalService::Request>();
+  request->goal_id.uuid = uuid;
+  auto future = client->async_send_request(request);
+
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(node);
+  ASSERT_EQ(
+    rclcpp::FutureReturnCode::SUCCESS,
+    executor.spin_until_future_complete(future, std::chrono::seconds(10)));
+  auto response = future.get();
+  EXPECT_FALSE(response->accepted);
+  EXPECT_EQ(0, response->stamp.sec);
+  EXPECT_EQ(0u, response->stamp.nanosec);
 }
 
 TEST_F(TestServer, publish_status_canceling)
