@@ -18,6 +18,7 @@
 #include <memory>
 
 #include "rclcpp/callback_group.hpp"
+#include "rclcpp/context.hpp"
 #include "rclcpp/executors/events_cbg_executor/events_cbg_executor.hpp"
 #include "rclcpp/node.hpp"
 #include "rclcpp/utilities.hpp"
@@ -111,4 +112,42 @@ TEST_F(TestEventsCBGExecutorShutdown, destructor_completes_when_removals_fail)
   }
 
   EXPECT_FALSE(is_associated(other_node));
+}
+
+TEST_F(TestEventsCBGExecutorShutdown, destructor_unregisters_before_removing_nodes)
+{
+  // Check the ordering without having to race the signal thread. Removal of
+  // the context callback is the synchronization point with an active guard.
+  class ObservedContext : public rclcpp::Context
+  {
+  public:
+    bool remove_on_shutdown_callback(const rclcpp::OnShutdownCallbackHandle & handle) override
+    {
+      if (auto base = node_base.lock()) {
+        removed_while_associated |= base->get_associated_with_executor_atomic().load();
+      }
+      return rclcpp::Context::remove_on_shutdown_callback(handle);
+    }
+
+    rclcpp::node_interfaces::NodeBaseInterface::WeakPtr node_base;
+    bool removed_while_associated = false;
+  };
+
+  auto context = std::make_shared<ObservedContext>();
+  rclcpp::InitOptions init_options;
+  init_options.auto_initialize_logging(false);
+  context->init(0, nullptr, init_options);
+  auto node = std::make_shared<rclcpp::Node>(
+    "shutdown_order", rclcpp::NodeOptions().context(context));
+  context->node_base = node->get_node_base_interface();
+  {
+    rclcpp::ExecutorOptions options;
+    options.context = context;
+    rclcpp::executors::EventsCBGExecutor executor(options, 1);
+    executor.add_node(node);
+    ASSERT_TRUE(is_associated(node));
+  }
+  EXPECT_TRUE(context->removed_while_associated);
+  EXPECT_FALSE(is_associated(node));
+  context->shutdown("test complete");
 }
