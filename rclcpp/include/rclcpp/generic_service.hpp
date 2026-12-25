@@ -214,8 +214,7 @@ private:
 };
 
 class GenericService
-  : public ServiceBase,
-  public std::enable_shared_from_this<GenericService>
+  : public ServiceBase
 {
 public:
   using Request = void *;  // Serialized/Deserialized data pointer of request message
@@ -230,6 +229,36 @@ public:
       SharedResponse)>;
 
   RCLCPP_SMART_PTR_DEFINITIONS(GenericService)
+
+  /// Like std::enable_shared_from_this::shared_from_this(), returning a pointer to this class.
+  std::shared_ptr<GenericService>
+  shared_from_this()
+  {
+    return std::static_pointer_cast<GenericService>(ServiceBase::shared_from_this());
+  }
+
+  std::shared_ptr<const GenericService>
+  shared_from_this() const
+  {
+    return std::static_pointer_cast<const GenericService>(ServiceBase::shared_from_this());
+  }
+
+  /// Like std::enable_shared_from_this::weak_from_this(), returning a pointer to this class.
+  /**
+   * The returned weak_ptr is empty if no shared_ptr owns this object, which includes the case that
+   * its destruction has started.
+   */
+  std::weak_ptr<GenericService>
+  weak_from_this() noexcept
+  {
+    return std::static_pointer_cast<GenericService>(ServiceBase::weak_from_this().lock());
+  }
+
+  std::weak_ptr<const GenericService>
+  weak_from_this() const noexcept
+  {
+    return std::static_pointer_cast<const GenericService>(ServiceBase::weak_from_this().lock());
+  }
 
   /// Default constructor.
   /**

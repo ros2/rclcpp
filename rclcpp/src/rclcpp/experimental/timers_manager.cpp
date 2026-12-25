@@ -21,10 +21,30 @@
 #include <memory>
 #include <stdexcept>
 
+#include "rclcpp/detail/weak_ptr_refers_to.hpp"
 #include "rclcpp/utilities.hpp"
 #include "rcpputils/scope_exit.hpp"
 
 using rclcpp::experimental::TimersManager;
+
+namespace
+{
+
+// Deleter of the data given to the on ready callback, which holds the identity of the timer.
+// The address identifying the timer can be reused once the timer has been destroyed.
+// It owns the data returned by the timer, which the wrapper points to.
+struct ReadyTimerData
+{
+  rclcpp::TimerBase::WeakPtr timer;
+  std::shared_ptr<void> call_data;
+
+  void operator()([[maybe_unused]] void * data)
+  {
+    call_data.reset();
+  }
+};
+
+}  // namespace
 
 TimersManager::TimersManager(
   std::shared_ptr<rclcpp::Context> context,
@@ -171,9 +191,16 @@ void TimersManager::execute_ready_timer(
     std::unique_lock<std::mutex> lock(timers_mutex_);
     ready_timer = weak_timers_heap_.get_timer(timer_id);
   }
-  if (ready_timer) {
-    ready_timer->execute_callback(data);
+  if (!ready_timer) {
+    return;
   }
+  // Drop the data if it belongs to a destroyed timer, which had the same address.
+  // Data not created by this class carries no identity.
+  const auto * identity = std::get_deleter<ReadyTimerData>(data);
+  if (identity && !rclcpp::detail::weak_ptr_refers_to(identity->timer, ready_timer)) {
+    return;
+  }
+  ready_timer->execute_callback(data);
 }
 
 std::optional<std::chrono::nanoseconds> TimersManager::get_head_timeout_unsafe()
@@ -225,7 +252,9 @@ void TimersManager::execute_ready_timers_unsafe()
     auto data = head_timer->call();
     if (data) {
       if (on_ready_callback_) {
-        on_ready_callback_(head_timer.get(), data);
+        // Points to the same data, so that execute_callback() can use it unchanged.
+        const std::shared_ptr<void> event_data(data.get(), ReadyTimerData{head_timer, data});
+        on_ready_callback_(head_timer.get(), event_data);
       } else {
         head_timer->execute_callback(data);
       }

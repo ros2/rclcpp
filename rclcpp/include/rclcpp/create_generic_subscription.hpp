@@ -22,6 +22,7 @@
 
 #include "rcl/subscription.h"
 #include "rclcpp/any_subscription_callback.hpp"
+#include "rclcpp/detail/adopt_in_library.hpp"
 #include "rclcpp/detail/subscription_callback_type_helper.hpp"
 #include "rclcpp/generic_subscription.hpp"
 #include "rclcpp/node_interfaces/node_topics_interface.hpp"
@@ -56,14 +57,17 @@ std::shared_ptr<GenericSubscription> create_generic_subscription(
   any_subscription_callback(*allocator);
   any_subscription_callback.set(std::forward<CallbackT>(callback));
 
-  auto subscription = std::make_shared<GenericSubscription>(
-    topics_interface->get_node_base_interface(),
-    std::move(ts_lib),
-    topic_name,
-    topic_type,
-    qos,
-    any_subscription_callback,
-    options);
+  auto subscription = std::static_pointer_cast<GenericSubscription>(
+    rclcpp::detail::adopt_in_library(
+      std::unique_ptr<rclcpp::SubscriptionBase>(
+        new GenericSubscription(
+          topics_interface->get_node_base_interface(),
+          std::move(ts_lib),
+          topic_name,
+          topic_type,
+          qos,
+          any_subscription_callback,
+          options))));
 
   topics_interface->add_subscription(subscription, options.callback_group);
 

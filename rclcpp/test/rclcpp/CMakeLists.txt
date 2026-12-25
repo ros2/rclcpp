@@ -560,6 +560,14 @@ if(TARGET test_events_cbg_executor_workers)
   target_link_libraries(test_events_cbg_executor_workers ${PROJECT_NAME})
 endif()
 
+ament_add_ros_isolated_gtest(test_events_cbg_executor_address_reuse
+  executors/test_events_cbg_executor_address_reuse.cpp
+  APPEND_LIBRARY_DIRS "${append_library_dirs}"
+  TIMEOUT 60)
+if(TARGET test_events_cbg_executor_address_reuse)
+  target_link_libraries(test_events_cbg_executor_address_reuse ${PROJECT_NAME})
+endif()
+
 ament_add_ros_isolated_gtest(test_entities_collector executors/test_entities_collector.cpp
   APPEND_LIBRARY_DIRS "${append_library_dirs}" TIMEOUT 120)
 if(TARGET test_entities_collector)
@@ -702,3 +710,26 @@ function(test_on_all_rmws)
   ament_add_test_label(test_subscription_content_filter${target_suffix} mimick)
 endfunction()
 call_for_each_rmw_implementation(test_on_all_rmws)
+
+# The test verifies that the library is unloaded, which is implemented for Linux only.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_library(test_plugin_unload_library SHARED plugin_unload/plugin_unload_library.cpp)
+  target_link_libraries(test_plugin_unload_library ${PROJECT_NAME} test_msgs::test_msgs)
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    # Symbols of type STB_GNU_UNIQUE would prevent the library from being unloaded.
+    target_compile_options(test_plugin_unload_library PRIVATE -fno-gnu-unique)
+  endif()
+
+  ament_add_ros_isolated_gtest(test_plugin_unload plugin_unload/test_plugin_unload.cpp
+    APPEND_LIBRARY_DIRS "${append_library_dirs}"
+    TIMEOUT 120)
+  if(TARGET test_plugin_unload)
+    target_compile_definitions(test_plugin_unload PRIVATE
+      PLUGIN_PATH="$<TARGET_FILE:test_plugin_unload_library>")
+    # Keep the type support libraries loaded, the middleware may use them after the plugin is gone.
+    target_link_options(test_plugin_unload PRIVATE "-Wl,--no-as-needed")
+    target_link_libraries(test_plugin_unload
+      ${PROJECT_NAME} rcpputils::rcpputils test_msgs::test_msgs)
+    add_dependencies(test_plugin_unload test_plugin_unload_library)
+  endif()
+endif()

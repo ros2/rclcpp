@@ -14,17 +14,28 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <functional>
 #include <memory>
+#include <mutex>
+#include <queue>
 #include <string>
+#include <thread>
+#include <utility>
+#include <vector>
 
 #include "rclcpp/experimental/executors/events_executor/events_executor.hpp"
 #include "rclcpp/node.hpp"
 
 #include "rcpputils/compile_warnings.hpp"
+#include "rcpputils/scope_exit.hpp"
 
 #include "test_msgs/srv/empty.hpp"
 #include "test_msgs/msg/empty.hpp"
+
+#include "../../utils/address_reuse.hpp"
 
 // Disable deprecation warnings while maintaining the EventsExecutor
 RCPPUTILS_DEPRECATION_WARNING_OFF_START
@@ -676,6 +687,288 @@ TEST_F(TestEventsExecutor, keep_all_transient_local_receives_cached_message)
        "with KEEP_ALL QoS. This indicates a regression in "
        "rmw_subscription_set_on_new_message_callback where unread_count "
        "is incorrectly clipped to depth=0 for KEEP_ALL history.";
+}
+
+namespace
+{
+
+using address_reuse::CountingWaitable;
+using address_reuse::ObjectSlot;
+
+/// Events queue which can delay the events of one entity.
+class HoldingEventsQueue : public rclcpp::experimental::executors::EventsQueue
+{
+public:
+  using Event = rclcpp::experimental::executors::ExecutorEvent;
+
+  /// Keep back the events of this key which are enqueued from now on.
+  void hold(const void * key)
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    held_key_ = key;
+  }
+
+  /// Stop holding, and append the held events to the queue.
+  void release()
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    held_key_ = nullptr;
+    for (const auto & event : held_) {
+      queue_.push(event);
+    }
+    held_.clear();
+    cv_.notify_all();
+  }
+
+  bool wait_for_held_event(std::chrono::nanoseconds timeout)
+  {
+    std::unique_lock<std::mutex> lock(mutex_);
+    return cv_.wait_for(lock, timeout, [this]() {return !held_.empty();});
+  }
+
+  void enqueue(const Event & event) override
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (event.entity_key == held_key_) {
+      held_.push_back(event);
+    } else {
+      queue_.push(event);
+    }
+    cv_.notify_all();
+  }
+
+  bool dequeue(Event & event, std::chrono::nanoseconds timeout) override
+  {
+    std::unique_lock<std::mutex> lock(mutex_);
+    auto has_event = [this]() {return !queue_.empty();};
+    if (timeout == std::chrono::nanoseconds::max()) {
+      cv_.wait(lock, has_event);
+    } else if (!cv_.wait_for(lock, timeout, has_event)) {
+      return false;
+    }
+    event = queue_.front();
+    queue_.pop();
+    return true;
+  }
+
+  bool empty() const override
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return queue_.empty();
+  }
+
+  size_t size() const override
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return queue_.size();
+  }
+
+private:
+  mutable std::mutex mutex_;
+  std::condition_variable cv_;
+  std::queue<Event> queue_;
+  std::vector<Event> held_;
+  const void * held_key_{nullptr};
+};
+
+/// Events queue which only keeps the data of an event if it is truthy.
+class TruthyDataEventsQueue : public HoldingEventsQueue
+{
+public:
+  void enqueue(const Event & event) override
+  {
+    Event kept = event;
+    if (!event.data) {
+      kept.data.reset();
+    }
+    HoldingEventsQueue::enqueue(kept);
+  }
+};
+
+bool wait_until(const std::function<bool()> & condition)
+{
+  const auto end = std::chrono::steady_clock::now() + 10s;
+  while (std::chrono::steady_clock::now() < end) {
+    if (condition()) {
+      return true;
+    }
+    std::this_thread::sleep_for(1ms);
+  }
+  return false;
+}
+
+}  // namespace
+
+TEST_F(TestEventsExecutor, stale_waitable_event_is_dropped_at_reused_address)
+{
+  ObjectSlot<CountingWaitable> slot;
+  auto node = std::make_shared<rclcpp::Node>("node");
+  auto node_waitables = node->get_node_waitables_interface();
+  auto queue = std::make_unique<HoldingEventsQueue>();
+  auto * events = queue.get();
+  EventsExecutor executor(rclcpp::ExecutorOptions(), std::move(queue));
+
+  auto first = slot.emplace();
+  const rclcpp::Waitable * key = first.get();
+  node_waitables->add_waitable(first, nullptr);
+  executor.add_node(node);
+
+  events->hold(key);
+  first->trigger();
+  ASSERT_TRUE(events->wait_for_held_event(0s));
+  first.reset();
+  ASSERT_TRUE(slot.empty());
+
+  auto second = slot.emplace();
+  ASSERT_EQ(key, static_cast<const rclcpp::Waitable *>(second.get()));
+  node_waitables->add_waitable(second, nullptr);
+  executor.spin_some();
+  ASSERT_TRUE(second->has_callback());
+
+  events->release();
+  ASSERT_EQ(1u, events->size());
+  executor.spin_some();
+  EXPECT_EQ(0u, events->size());
+  EXPECT_EQ(0u, second->take_count);
+  EXPECT_EQ(0u, second->execute_count);
+
+  second->trigger();
+  executor.spin_some();
+  EXPECT_EQ(1u, second->execute_count);
+}
+
+// The identity of a waitable event must not be lost in a queue which drops data that isn't truthy.
+TEST_F(TestEventsExecutor, stale_waitable_event_is_dropped_by_queue_keeping_only_truthy_data)
+{
+  ObjectSlot<CountingWaitable> slot;
+  auto node = std::make_shared<rclcpp::Node>("node");
+  auto node_waitables = node->get_node_waitables_interface();
+  auto queue = std::make_unique<TruthyDataEventsQueue>();
+  auto * events = queue.get();
+  EventsExecutor executor(rclcpp::ExecutorOptions(), std::move(queue));
+
+  auto first = slot.emplace();
+  const rclcpp::Waitable * key = first.get();
+  node_waitables->add_waitable(first, nullptr);
+  executor.add_node(node);
+
+  events->hold(key);
+  first->trigger();
+  ASSERT_TRUE(events->wait_for_held_event(0s));
+  first.reset();
+  ASSERT_TRUE(slot.empty());
+
+  auto second = slot.emplace();
+  ASSERT_EQ(key, static_cast<const rclcpp::Waitable *>(second.get()));
+  node_waitables->add_waitable(second, nullptr);
+  executor.spin_some();
+  ASSERT_TRUE(second->has_callback());
+
+  events->release();
+  ASSERT_EQ(1u, events->size());
+  executor.spin_some();
+  EXPECT_EQ(0u, events->size());
+  EXPECT_EQ(0u, second->take_count);
+  EXPECT_EQ(0u, second->execute_count);
+
+  second->trigger();
+  executor.spin_some();
+  EXPECT_EQ(1u, second->execute_count);
+}
+
+TEST_F(TestEventsExecutor, waitable_event_of_live_waitable_survives_registration_again)
+{
+  auto node = std::make_shared<rclcpp::Node>("node");
+  auto waitable = std::make_shared<CountingWaitable>();
+  node->get_node_waitables_interface()->add_waitable(waitable, nullptr);
+  auto queue = std::make_unique<HoldingEventsQueue>();
+  auto * events = queue.get();
+  EventsExecutor executor(rclcpp::ExecutorOptions(), std::move(queue));
+  executor.add_node(node);
+
+  events->hold(static_cast<const rclcpp::Waitable *>(waitable.get()));
+  waitable->trigger();
+  ASSERT_TRUE(events->wait_for_held_event(0s));
+
+  executor.remove_node(node);
+  executor.add_node(node);
+  events->release();
+  executor.spin_some();
+  EXPECT_EQ(1u, waitable->execute_count);
+}
+
+TEST_F(TestEventsExecutor, stale_timer_event_is_dropped_at_reused_address)
+{
+  using TimerT = rclcpp::WallTimer<std::function<void()>>;
+  ObjectSlot<TimerT> slot;
+  std::atomic_size_t first_calls{0};
+  std::atomic_size_t second_calls{0};
+  auto context = rclcpp::contexts::get_global_default_context();
+  auto node = std::make_shared<rclcpp::Node>("node");
+  auto node_timers = node->get_node_timers_interface();
+  // Used to wait until the executor has processed all the events enqueued before.
+  auto sentinel = std::make_shared<CountingWaitable>();
+  node->get_node_waitables_interface()->add_waitable(sentinel, nullptr);
+  auto queue = std::make_unique<HoldingEventsQueue>();
+  auto * events = queue.get();
+  EventsExecutor executor(rclcpp::ExecutorOptions(), std::move(queue));
+
+  auto first = slot.emplace(50ms, [&first_calls]() {++first_calls;}, context);
+  const rclcpp::TimerBase * key = first.get();
+  node_timers->add_timer(first, nullptr);
+  events->hold(key);
+  executor.add_node(node);
+  std::thread spinner([&executor]() {executor.spin();});
+  RCPPUTILS_SCOPE_EXIT(
+    executor.cancel();
+    spinner.join(););
+
+  auto process_queued_events = [&sentinel]() {
+      const size_t executed = sentinel->execute_count;
+      sentinel->trigger();
+      return wait_until([&]() {return sentinel->execute_count > executed;});
+    };
+
+  ASSERT_TRUE(events->wait_for_held_event(10s));
+  first->cancel();
+  first.reset();
+  ASSERT_TRUE(wait_until([&slot]() {return slot.empty();}));
+
+  // Not started, so that only the event of the first timer could call it.
+  auto second = slot.emplace(50ms, [&second_calls]() {++second_calls;}, context, false);
+  ASSERT_EQ(key, static_cast<const rclcpp::TimerBase *>(second.get()));
+  node_timers->add_timer(second, nullptr);
+  ASSERT_TRUE(process_queued_events());
+
+  events->release();
+  ASSERT_TRUE(process_queued_events());
+  EXPECT_EQ(0u, second_calls);
+  EXPECT_EQ(0u, first_calls);
+
+  second->reset();
+  EXPECT_TRUE(wait_until([&second_calls]() {return second_calls > 0;}));
+}
+
+TEST_F(TestEventsExecutor, timer_event_of_live_timer_is_executed)
+{
+  std::atomic_size_t calls{0};
+  auto node = std::make_shared<rclcpp::Node>("node");
+  auto timer = node->create_wall_timer(50ms, [&calls]() {++calls;});
+  auto queue = std::make_unique<HoldingEventsQueue>();
+  auto * events = queue.get();
+  EventsExecutor executor(rclcpp::ExecutorOptions(), std::move(queue));
+  events->hold(static_cast<const rclcpp::TimerBase *>(timer.get()));
+  executor.add_node(node);
+  std::thread spinner([&executor]() {executor.spin();});
+  RCPPUTILS_SCOPE_EXIT(
+    executor.cancel();
+    spinner.join(););
+
+  ASSERT_TRUE(events->wait_for_held_event(10s));
+  timer->cancel();
+  EXPECT_EQ(0u, calls);
+  events->release();
+  EXPECT_TRUE(wait_until([&calls]() {return calls > 0;}));
 }
 
 RCPPUTILS_DEPRECATION_WARNING_OFF_STOP

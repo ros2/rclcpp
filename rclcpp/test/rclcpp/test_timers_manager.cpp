@@ -18,13 +18,17 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <memory>
+#include <mutex>
 #include <utility>
 #include <vector>
 
 #include "rclcpp/contexts/default_context.hpp"
 #include "rclcpp/experimental/timers_manager.hpp"
 #include "rclcpp/utilities.hpp"
+
+#include "../utils/address_reuse.hpp"
 
 using namespace std::chrono_literals;
 
@@ -492,4 +496,52 @@ TEST_F(TestTimersManager, reset_timers_below_cancelled_timers_run)
   for (size_t i = 0; i < num_timers; ++i) {
     EXPECT_LT(1u, reset_timers_runs[i]) << "reset timer " << i;
   }
+}
+
+TEST_F(TestTimersManager, ready_data_of_destroyed_timer_is_not_used_by_timer_at_same_address)
+{
+  address_reuse::ObjectSlot<TimerT> slot;
+  std::atomic_size_t first_calls{0};
+  std::atomic_size_t second_calls{0};
+  auto context = rclcpp::contexts::get_global_default_context();
+
+  std::mutex mutex;
+  std::condition_variable cv;
+  const rclcpp::TimerBase * ready_id = nullptr;
+  std::shared_ptr<void> ready_data;
+  auto timers_manager = std::make_shared<TimersManager>(
+    context,
+    [&](const rclcpp::TimerBase * id, const std::shared_ptr<void> & data) {
+      std::lock_guard<std::mutex> lock(mutex);
+      ready_id = id;
+      ready_data = data;
+      cv.notify_all();
+    });
+
+  auto first = slot.emplace(1ms, [&first_calls]() {++first_calls;}, context);
+  timers_manager->add_timer(first);
+  timers_manager->start();
+  {
+    std::unique_lock<std::mutex> lock(mutex);
+    ASSERT_TRUE(cv.wait_for(lock, 10s, [&ready_data]() {return ready_data != nullptr;}));
+  }
+  timers_manager->stop();
+  ASSERT_EQ(static_cast<const rclcpp::TimerBase *>(first.get()), ready_id);
+
+  // Data of a live timer is used.
+  timers_manager->execute_ready_timer(ready_id, ready_data);
+  EXPECT_EQ(1u, first_calls);
+
+  first.reset();
+  ASSERT_TRUE(slot.empty());
+  auto second = slot.emplace(1h, [&second_calls]() {++second_calls;}, context);
+  ASSERT_EQ(ready_id, static_cast<const rclcpp::TimerBase *>(second.get()));
+  timers_manager->add_timer(second);
+
+  timers_manager->execute_ready_timer(ready_id, ready_data);
+  EXPECT_EQ(0u, second_calls);
+
+  // Data which was not created by the TimersManager carries no identity, and is still used.
+  timers_manager->execute_ready_timer(ready_id, second->call());
+  EXPECT_EQ(1u, second_calls);
 }

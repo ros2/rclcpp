@@ -25,6 +25,7 @@
 #include "rosidl_typesupport_cpp/message_type_support.hpp"
 
 #include "rclcpp/any_subscription_callback.hpp"
+#include "rclcpp/detail/adopt_in_library.hpp"
 #include "rclcpp/get_message_type_support_handle.hpp"
 #include "rclcpp/node_interfaces/node_base_interface.hpp"
 #include "rclcpp/qos.hpp"
@@ -99,19 +100,21 @@ create_subscription_factory(
       using rclcpp::Subscription;
       using rclcpp::SubscriptionBase;
 
-      auto sub = Subscription<MessageT, AllocatorT>::make_shared(
-        node_base,
-        rclcpp::get_message_type_support_handle<MessageT>(),
-        topic_name,
-        qos,
-        any_subscription_callback,
-        options,
-        msg_mem_strat);
+      auto sub_base_ptr = rclcpp::detail::adopt_in_library(
+        std::unique_ptr<SubscriptionBase>(
+          new Subscription<MessageT, AllocatorT>(
+            node_base,
+            rclcpp::get_message_type_support_handle<MessageT>(),
+            topic_name,
+            qos,
+            any_subscription_callback,
+            options,
+            msg_mem_strat)));
+      auto sub = std::static_pointer_cast<Subscription<MessageT, AllocatorT>>(sub_base_ptr);
       // This is used for setting up things like intra process comms which
       // require this->shared_from_this() which cannot be called from
       // the constructor.
       sub->post_init_setup(node_base, qos, options);
-      auto sub_base_ptr = std::dynamic_pointer_cast<SubscriptionBase>(sub);
       return sub_base_ptr;
     }
   };

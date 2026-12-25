@@ -21,6 +21,7 @@
 
 #include "scheduler.hpp"
 #include "timer_manager.hpp"
+#include <rclcpp/detail/weak_ptr_refers_to.hpp>
 #include <rclcpp/executors/executor_entities_collection.hpp>
 
 namespace rclcpp
@@ -87,7 +88,10 @@ public:
     std::unordered_map<const EntityType_T *, std::unique_ptr<CacheType>> nextEntities;
     for(const std::shared_ptr<EntityType_T> & shr_ptr : entityList) {
       auto it = entities.find(shr_ptr.get());
-      if(it != entities.end()) {
+      // The entry may belong to a destroyed entity, which had the same address as this one.
+      if(it != entities.end() &&
+        rclcpp::detail::weak_ptr_refers_to(it->second->executable, shr_ptr))
+      {
         nextEntities.insert(std::move(entities.extract(it)));
       } else {
         // new entry

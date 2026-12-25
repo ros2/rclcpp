@@ -116,6 +116,32 @@ if(BUILD_TESTING)
     )
   endif()
 
+  # The test verifies that the plugin is unloaded, which is implemented for Linux only.
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_library(test_plugin_unload_library SHARED test/plugin_unload/plugin_unload_library.cpp)
+    target_link_libraries(test_plugin_unload_library ${PROJECT_NAME} test_msgs::test_msgs)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+      # Symbols of type STB_GNU_UNIQUE would prevent the library from being unloaded.
+      target_compile_options(test_plugin_unload_library PRIVATE -fno-gnu-unique)
+    endif()
+
+    ament_add_gtest(test_plugin_unload test/plugin_unload/test_plugin_unload.cpp TIMEOUT 120)
+    if(TARGET test_plugin_unload)
+      target_compile_definitions(test_plugin_unload PRIVATE
+        PLUGIN_PATH="$<TARGET_FILE:test_plugin_unload_library>")
+      # The test doesn't use these libraries itself, but they must be loaded before the plugin
+      # and stay loaded after it, see the comment in the test.
+      target_link_options(test_plugin_unload PRIVATE "-Wl,--no-as-needed")
+      target_link_libraries(test_plugin_unload
+        ${PROJECT_NAME}
+        action_msgs::action_msgs
+        rclcpp::rclcpp
+        rcpputils::rcpputils
+        test_msgs::test_msgs)
+      add_dependencies(test_plugin_unload test_plugin_unload_library)
+    endif()
+  endif()
+
   ament_add_gtest(test_server test/test_server.cpp TIMEOUT 180)
   ament_add_test_label(test_server mimick)
   if(TARGET test_server)

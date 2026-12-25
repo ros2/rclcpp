@@ -19,6 +19,7 @@
 #include <string>
 #include <utility>
 
+#include "rclcpp/detail/adopt_in_library.hpp"
 #include "rclcpp/generic_service.hpp"
 #include "rclcpp/node_interfaces/get_node_base_interface.hpp"
 #include "rclcpp/node_interfaces/node_base_interface.hpp"
@@ -60,12 +61,13 @@ create_generic_service(
   rcl_service_options_t service_options = rcl_service_get_default_options();
   service_options.qos = qos.get_rmw_qos_profile();
 
-  auto serv = GenericService::make_shared(
-    node_base->get_shared_rcl_node_handle(),
-    service_name, service_type, any_service_callback, service_options);
-  auto serv_base_ptr = std::dynamic_pointer_cast<ServiceBase>(serv);
+  auto serv_base_ptr = rclcpp::detail::adopt_in_library(
+    std::unique_ptr<ServiceBase>(
+      new GenericService(
+        node_base->get_shared_rcl_node_handle(),
+        service_name, service_type, any_service_callback, service_options)));
   node_services->add_service(serv_base_ptr, group);
-  return serv;
+  return std::static_pointer_cast<GenericService>(serv_base_ptr);
 }
 
 /// Create a generic service with a given type.
