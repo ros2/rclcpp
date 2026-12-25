@@ -472,7 +472,11 @@ protected:
       if (rcl_publisher_is_valid_except_context(publisher_handle_.get())) {
         rcl_context_t * context = rcl_publisher_get_context(publisher_handle_.get());
         if (nullptr != context && !rcl_context_is_valid(context)) {
-          // publisher is invalid due to context being shutdown
+          // RCL rejected the publish before the middleware could take ownership.
+          auto ret = rcl_return_loaned_message_from_publisher(publisher_handle_.get(), msg.get());
+          if (ret != RCL_RET_OK) {
+            rclcpp::exceptions::throw_from_rcl_error(ret, "failed to return unpublished loan");
+          }
           return;
         }
       }
