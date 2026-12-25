@@ -45,7 +45,9 @@
 namespace rclcpp
 {
 
-class ServiceBase
+// enable_shared_from_this is in the base class, so that the shared_ptr of a service can be created
+// without knowing its type, see rclcpp/detail/adopt_in_library.hpp.
+class ServiceBase : public std::enable_shared_from_this<ServiceBase>
 {
 public:
   RCLCPP_SMART_PTR_DEFINITIONS_NOT_COPYABLE(ServiceBase)
@@ -234,8 +236,7 @@ protected:
 
 template<typename ServiceT>
 class Service
-  : public ServiceBase,
-  public std::enable_shared_from_this<Service<ServiceT>>
+  : public ServiceBase
 {
 public:
   using ServiceType = ServiceT;
@@ -250,6 +251,36 @@ public:
       const std::shared_ptr<typename ServiceT::Request>,
       std::shared_ptr<typename ServiceT::Response>)>;
   RCLCPP_SMART_PTR_DEFINITIONS(Service)
+
+  /// Like std::enable_shared_from_this::shared_from_this(), returning a pointer to this class.
+  std::shared_ptr<Service<ServiceT>>
+  shared_from_this()
+  {
+    return std::static_pointer_cast<Service<ServiceT>>(ServiceBase::shared_from_this());
+  }
+
+  std::shared_ptr<const Service<ServiceT>>
+  shared_from_this() const
+  {
+    return std::static_pointer_cast<const Service<ServiceT>>(ServiceBase::shared_from_this());
+  }
+
+  /// Like std::enable_shared_from_this::weak_from_this(), returning a pointer to this class.
+  /**
+   * The returned weak_ptr is empty if no shared_ptr owns this object, which includes the case that
+   * its destruction has started.
+   */
+  std::weak_ptr<Service<ServiceT>>
+  weak_from_this() noexcept
+  {
+    return std::static_pointer_cast<Service<ServiceT>>(ServiceBase::weak_from_this().lock());
+  }
+
+  std::weak_ptr<const Service<ServiceT>>
+  weak_from_this() const noexcept
+  {
+    return std::static_pointer_cast<const Service<ServiceT>>(ServiceBase::weak_from_this().lock());
+  }
 
   /// Default constructor.
   /**

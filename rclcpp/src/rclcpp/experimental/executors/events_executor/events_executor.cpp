@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "rclcpp/detail/weak_ptr_refers_to.hpp"
 #include "rclcpp/utilities.hpp"
 #include "rcpputils/compile_warnings.hpp"
 #include "rcpputils/scope_exit.hpp"
@@ -28,6 +29,24 @@ using namespace std::chrono_literals;
 RCPPUTILS_DEPRECATION_WARNING_OFF_START
 
 using rclcpp::experimental::executors::EventsExecutor;
+
+namespace
+{
+
+// Deleter of the data of a waitable event, which holds the identity of the waitable.
+// The address used as key of the event can be reused once the waitable has been destroyed.
+struct WaitableEventIdentity
+{
+  rclcpp::Waitable::WeakPtr waitable;
+
+  void operator()([[maybe_unused]] void * data) const {}
+};
+
+// The data of a waitable event points to this, so that it isn't null for events queues which only
+// keep data that is not null. It is never read.
+char waitable_event_marker = 0;
+
+}  // namespace
 
 EventsExecutor::EventsExecutor(
   const rclcpp::ExecutorOptions & options,
@@ -322,6 +341,12 @@ EventsExecutor::execute_event(const ExecutorEvent & event)
             current_collection_.waitables);
         }
         if (waitable) {
+          // Drop the event if it belongs to a destroyed waitable, which had the same address.
+          // The event of the notify waitable carries no identity.
+          const auto * identity = std::get_deleter<WaitableEventIdentity>(event.data);
+          if (identity && !rclcpp::detail::weak_ptr_refers_to(identity->waitable, waitable)) {
+            break;
+          }
           for (size_t i = 0; i < event.num_events; i++) {
             const auto data = waitable->take_data_by_entity_id(event.waitable_data);
             waitable->execute(data);
@@ -420,7 +445,7 @@ EventsExecutor::refresh_current_collection(
     new_collection.waitables,
     [this](auto waitable) {
       waitable->set_on_ready_callback(
-        this->create_waitable_callback(waitable.get()));
+        this->create_waitable_callback(waitable));
       for (const auto & t : waitable->get_timers()) {
         timers_manager_->add_timer(t);
       }
@@ -446,12 +471,16 @@ EventsExecutor::create_entity_callback(
 }
 
 std::function<void(size_t, int)>
-EventsExecutor::create_waitable_callback(const rclcpp::Waitable * entity_key)
+EventsExecutor::create_waitable_callback(const rclcpp::Waitable::SharedPtr & waitable)
 {
+  const rclcpp::Waitable * entity_key = waitable.get();
+  // Created once and shared by all events of this waitable.
+  std::shared_ptr<void> identity(&waitable_event_marker, WaitableEventIdentity{waitable});
+
   std::function<void(size_t, int)>
-  callback = [this, entity_key](size_t num_events, int waitable_data) {
+  callback = [this, entity_key, identity](size_t num_events, int waitable_data) {
       ExecutorEvent event =
-      {entity_key, nullptr, waitable_data, ExecutorEventType::WAITABLE_EVENT, num_events};
+      {entity_key, identity, waitable_data, ExecutorEventType::WAITABLE_EVENT, num_events};
       this->events_queue_->enqueue(event);
     };
   return callback;

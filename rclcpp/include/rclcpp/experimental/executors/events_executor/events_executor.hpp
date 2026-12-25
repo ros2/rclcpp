@@ -166,7 +166,7 @@ private:
 
   /// Create a listener callback function for the provided waitable entity
   std::function<void(size_t, int)>
-  create_waitable_callback(const rclcpp::Waitable * waitable_id);
+  create_waitable_callback(const rclcpp::Waitable::SharedPtr & waitable);
 
   /// Utility to add the notify waitable to an entities collection
   void

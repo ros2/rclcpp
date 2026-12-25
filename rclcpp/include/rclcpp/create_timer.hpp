@@ -21,6 +21,7 @@
 #include <string>
 #include <utility>
 
+#include "rclcpp/detail/adopt_in_library.hpp"
 #include "rclcpp/duration.hpp"
 #include "rclcpp/node_interfaces/get_node_base_interface.hpp"
 #include "rclcpp/node_interfaces/get_node_timers_interface.hpp"
@@ -164,10 +165,12 @@ create_timer(
   const std::chrono::nanoseconds period_ns = detail::safe_cast_to_period_in_ns(period);
 
   // Add a new generic timer.
-  auto timer = rclcpp::GenericTimer<CallbackT>::make_shared(
-    std::move(clock), period_ns, std::move(callback), node_base->get_context(), autostart);
+  auto timer = rclcpp::detail::adopt_in_library(
+    std::unique_ptr<rclcpp::TimerBase>(
+      new rclcpp::GenericTimer<CallbackT>(
+        std::move(clock), period_ns, std::move(callback), node_base->get_context(), autostart)));
   node_timers->add_timer(timer, group);
-  return timer;
+  return std::static_pointer_cast<rclcpp::GenericTimer<CallbackT>>(timer);
 }
 
 /// Convenience method to create a wall timer with node resources.
@@ -206,10 +209,12 @@ create_wall_timer(
   const std::chrono::nanoseconds period_ns = detail::safe_cast_to_period_in_ns(period);
 
   // Add a new wall timer.
-  auto timer = rclcpp::WallTimer<CallbackT>::make_shared(
-    period_ns, std::move(callback), node_base->get_context(), autostart);
+  auto timer = rclcpp::detail::adopt_in_library(
+    std::unique_ptr<rclcpp::TimerBase>(
+      new rclcpp::WallTimer<CallbackT>(
+        period_ns, std::move(callback), node_base->get_context(), autostart)));
   node_timers->add_timer(timer, group);
-  return timer;
+  return std::static_pointer_cast<rclcpp::WallTimer<CallbackT>>(timer);
 }
 }  // namespace rclcpp
 

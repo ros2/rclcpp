@@ -18,6 +18,7 @@
 #include <memory>
 #include <string>
 
+#include "rclcpp/detail/adopt_in_library.hpp"
 #include "rclcpp/node_interfaces/node_base_interface.hpp"
 #include "rclcpp/node_interfaces/node_services_interface.hpp"
 #include "rclcpp/qos.hpp"
@@ -51,15 +52,16 @@ create_client(
   rcl_client_options_t options = rcl_client_get_default_options();
   options.qos = qos.get_rmw_qos_profile();
 
-  auto cli = rclcpp::Client<ServiceT>::make_shared(
-    node_base.get(),
-    node_graph,
-    service_name,
-    options);
+  auto cli_base_ptr = rclcpp::detail::adopt_in_library(
+    std::unique_ptr<rclcpp::ClientBase>(
+      new rclcpp::Client<ServiceT>(
+        node_base.get(),
+        node_graph,
+        service_name,
+        options)));
 
-  auto cli_base_ptr = std::dynamic_pointer_cast<rclcpp::ClientBase>(cli);
   node_services->add_client(cli_base_ptr, group);
-  return cli;
+  return std::static_pointer_cast<rclcpp::Client<ServiceT>>(cli_base_ptr);
 }
 }  // namespace rclcpp
 

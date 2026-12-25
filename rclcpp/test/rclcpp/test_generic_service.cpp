@@ -23,6 +23,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <utility>
 
 #include "rclcpp/client.hpp"
@@ -479,4 +480,34 @@ TEST_F(TestGenericService, generic_service_and_client) {
     client->async_send_request(request, generic_client_callback);
   rclcpp::spin_until_future_complete(
     node->get_node_base_interface(), future, std::chrono::seconds(5));
+}
+
+TEST_F(TestGenericService, shared_from_this_and_weak_from_this_are_typed) {
+  auto service = node->create_generic_service(
+    "service", "test_msgs/srv/Empty",
+    [](rclcpp::GenericService::SharedRequest, rclcpp::GenericService::SharedResponse) {});
+  const rclcpp::GenericService & const_service = *service;
+
+  static_assert(
+    std::is_same_v<
+      decltype(service->shared_from_this()), std::shared_ptr<rclcpp::GenericService>>);
+  static_assert(
+    std::is_same_v<
+      decltype(const_service.shared_from_this()),
+      std::shared_ptr<const rclcpp::GenericService>>);
+  static_assert(
+    std::is_same_v<
+      decltype(service->weak_from_this()), std::weak_ptr<rclcpp::GenericService>>);
+  static_assert(
+    std::is_same_v<
+      decltype(const_service.weak_from_this()), std::weak_ptr<const rclcpp::GenericService>>);
+
+  EXPECT_EQ(service, service->shared_from_this());
+  EXPECT_EQ(service, const_service.shared_from_this());
+  EXPECT_EQ(service, service->weak_from_this().lock());
+  EXPECT_EQ(service, const_service.weak_from_this().lock());
+
+  const std::weak_ptr<rclcpp::GenericService> weak = service->weak_from_this();
+  service.reset();
+  EXPECT_TRUE(weak.expired());
 }

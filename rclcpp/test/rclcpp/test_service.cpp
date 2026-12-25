@@ -21,6 +21,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <utility>
 
 #include "rclcpp/any_service_callback.hpp"
@@ -436,4 +437,111 @@ TEST_F(TestService, const_ref_callback) {
 
   EXPECT_EQ(server_cb_count, 1u);
   EXPECT_NE(nullptr, future.get());
+}
+
+namespace
+{
+
+// True if the weak_ptr doesn't refer to any owner, not even an expired one.
+template<typename T>
+bool has_no_owner(const std::weak_ptr<T> & weak)
+{
+  const std::weak_ptr<T> empty;
+  return !weak.owner_before(empty) && !empty.owner_before(weak);
+}
+
+using EmptyService = rclcpp::Service<test_msgs::srv::Empty>;
+
+void empty_callback(
+  const test_msgs::srv::Empty::Request::SharedPtr,
+  test_msgs::srv::Empty::Response::SharedPtr) {}
+
+class DestructionProbeService : public EmptyService
+{
+public:
+  using EmptyService::EmptyService;
+
+  ~DestructionProbeService()
+  {
+    on_destruction(*this);
+  }
+
+  std::function<void(DestructionProbeService &)> on_destruction;
+};
+
+rclcpp::AnyServiceCallback<test_msgs::srv::Empty> make_empty_callback()
+{
+  rclcpp::AnyServiceCallback<test_msgs::srv::Empty> callback;
+  callback.set(&empty_callback);
+  return callback;
+}
+
+}  // namespace
+
+TEST_F(TestService, shared_from_this_and_weak_from_this_are_typed) {
+  auto service = node->create_service<test_msgs::srv::Empty>("service", &empty_callback);
+  const EmptyService & const_service = *service;
+
+  static_assert(
+    std::is_same_v<decltype(service->shared_from_this()), std::shared_ptr<EmptyService>>);
+  static_assert(
+    std::is_same_v<decltype(service->weak_from_this()), std::weak_ptr<EmptyService>>);
+  static_assert(
+    std::is_same_v<
+      decltype(const_service.shared_from_this()), std::shared_ptr<const EmptyService>>);
+  static_assert(
+    std::is_same_v<decltype(const_service.weak_from_this()), std::weak_ptr<const EmptyService>>);
+
+  EXPECT_EQ(service, service->shared_from_this());
+  EXPECT_EQ(service, const_service.shared_from_this());
+  EXPECT_EQ(service, service->weak_from_this().lock());
+  EXPECT_EQ(service, const_service.weak_from_this().lock());
+
+  // Same owner, not only the same address.
+  const std::weak_ptr<EmptyService> weak = service->weak_from_this();
+  EXPECT_FALSE(weak.owner_before(service) || service.owner_before(weak));
+
+  rclcpp::ServiceBase::SharedPtr base = service;
+  EXPECT_EQ(base, base->shared_from_this());
+
+  service.reset();
+  base.reset();
+  EXPECT_TRUE(weak.expired());
+}
+
+TEST_F(TestService, shared_from_this_of_service_created_with_make_shared) {
+  rcl_service_options_t options = rcl_service_get_default_options();
+  auto service = std::make_shared<EmptyService>(
+    node->get_node_base_interface()->get_shared_rcl_node_handle(),
+    "service", make_empty_callback(), options);
+  EXPECT_EQ(service, service->shared_from_this());
+  EXPECT_EQ(service, service->weak_from_this().lock());
+}
+
+TEST_F(TestService, weak_from_this_is_empty_without_owner) {
+  rcl_service_options_t options = rcl_service_get_default_options();
+  auto service = std::make_unique<EmptyService>(
+    node->get_node_base_interface()->get_shared_rcl_node_handle(),
+    "service", make_empty_callback(), options);
+  EXPECT_TRUE(has_no_owner(service->weak_from_this()));
+  EXPECT_THROW(service->shared_from_this(), std::bad_weak_ptr);
+}
+
+TEST_F(TestService, weak_from_this_is_empty_during_destruction) {
+  rcl_service_options_t options = rcl_service_get_default_options();
+  auto service = std::make_shared<DestructionProbeService>(
+    node->get_node_base_interface()->get_shared_rcl_node_handle(),
+    "service", make_empty_callback(), options);
+  bool called = false;
+  service->on_destruction = [&called](DestructionProbeService & self) {
+      called = true;
+      // Unlike std::enable_shared_from_this, which ServiceBase uses, the typed weak_from_this()
+      // doesn't refer to the expired owner.
+      EXPECT_TRUE(has_no_owner(self.weak_from_this()));
+      EXPECT_FALSE(has_no_owner(self.rclcpp::ServiceBase::weak_from_this()));
+      EXPECT_TRUE(self.rclcpp::ServiceBase::weak_from_this().expired());
+      EXPECT_THROW(self.shared_from_this(), std::bad_weak_ptr);
+    };
+  service.reset();
+  EXPECT_TRUE(called);
 }

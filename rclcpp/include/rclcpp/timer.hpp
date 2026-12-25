@@ -27,6 +27,7 @@
 
 #include "rclcpp/clock.hpp"
 #include "rclcpp/context.hpp"
+#include "rclcpp/detail/adopt_in_library.hpp"
 #include "rclcpp/function_traits.hpp"
 #include "rclcpp/macros.hpp"
 #include "rclcpp/utilities.hpp"
@@ -273,7 +274,7 @@ public:
   std::shared_ptr<void>
   call() override
   {
-    auto timer_call_info_ = std::make_shared<rcl_timer_call_info_t>();
+    auto timer_call_info_ = std::make_unique<rcl_timer_call_info_t>();
     rcl_ret_t ret = rcl_timer_call_with_info(timer_handle_.get(), timer_call_info_.get());
     if (ret == RCL_RET_TIMER_CANCELED) {
       return nullptr;
@@ -281,7 +282,7 @@ public:
     if (ret != RCL_RET_OK) {
       throw std::runtime_error("Failed to notify timer that callback occurred");
     }
-    return timer_call_info_;
+    return rclcpp::detail::adopt_in_library(std::move(timer_call_info_));
   }
 
   /**

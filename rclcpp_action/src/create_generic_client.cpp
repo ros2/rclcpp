@@ -15,6 +15,7 @@
 #include <memory>
 #include <string>
 
+#include "rclcpp/detail/adopt_in_library.hpp"
 #include "rclcpp/node.hpp"
 #include "rclcpp/typesupport_helpers.hpp"
 
@@ -35,50 +36,26 @@ create_generic_client(
   const rcl_action_client_options_t & options,
   bool enable_feedback_msg_optimization)
 {
-  std::weak_ptr<rclcpp::node_interfaces::NodeWaitablesInterface> weak_node =
-    node_waitables_interface;
-  std::weak_ptr<rclcpp::CallbackGroup> weak_group = group;
-  bool group_is_null = (nullptr == group.get());
-
-  auto deleter = [weak_node, weak_group, group_is_null](GenericClient * ptr)
-    {
-      if (nullptr == ptr) {
-        return;
-      }
-      auto shared_node = weak_node.lock();
-      if (shared_node) {
-        // API expects a shared pointer, give it one with a deleter that does nothing.
-        std::shared_ptr<GenericClient> fake_shared_ptr(ptr, [](GenericClient *) {});
-
-        if (group_is_null) {
-          // Was added to default group
-          shared_node->remove_waitable(fake_shared_ptr, nullptr);
-        } else {
-          // Was added to a specific group
-          auto shared_group = weak_group.lock();
-          if (shared_group) {
-            shared_node->remove_waitable(fake_shared_ptr, shared_group);
-          }
-        }
-      }
-      delete ptr;
-    };
-
   auto typesupport_lib = rclcpp::get_typesupport_library(type, "rosidl_typesupport_cpp");
   auto action_typesupport_handle = rclcpp::get_action_typesupport_handle(
     type, "rosidl_typesupport_cpp", *typesupport_lib);
 
-  std::shared_ptr<GenericClient> action_client(
-    new GenericClient(
-      node_base_interface,
-      node_graph_interface,
-      node_logging_interface,
-      name,
-      typesupport_lib,
-      action_typesupport_handle,
-      options,
-      enable_feedback_msg_optimization),
-    deleter);
+  // The shared_ptr is created in rclcpp, as this library may be unloaded before the last weak_ptr
+  // of a callback group or executor is released.
+  auto action_client = std::static_pointer_cast<GenericClient>(
+    rclcpp::detail::adopt_node_waitable_in_library(
+      std::unique_ptr<rclcpp::Waitable>(
+        new GenericClient(
+          node_base_interface,
+          node_graph_interface,
+          node_logging_interface,
+          name,
+          typesupport_lib,
+          action_typesupport_handle,
+          options,
+          enable_feedback_msg_optimization)),
+      node_waitables_interface,
+      group));
 
   node_waitables_interface->add_waitable(action_client, group);
   return action_client;
