@@ -18,6 +18,7 @@
 #include <memory>
 #include <string>
 
+#include "rclcpp/detail/make_shared_in_library.hpp"
 #include "rclcpp/node_interfaces/node_base_interface.hpp"
 #include "rclcpp/node_interfaces/node_services_interface.hpp"
 #include "rclcpp/qos.hpp"
@@ -51,7 +52,8 @@ create_client(
   rcl_client_options_t options = rcl_client_get_default_options();
   options.qos = qos.get_rmw_qos_profile();
 
-  auto cli = rclcpp::Client<ServiceT>::make_shared(
+  // Not make_shared(), as weak_ptrs to the client can outlive the library which calls this.
+  auto cli = rclcpp::detail::make_shared_in_library<rclcpp::Client<ServiceT>>(
     node_base.get(),
     node_graph,
     service_name,
