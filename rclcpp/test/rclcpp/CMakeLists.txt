@@ -435,8 +435,9 @@ endif()
 
 ament_add_ros_isolated_gtest(test_time_source test_time_source.cpp
   APPEND_LIBRARY_DIRS "${append_library_dirs}")
+ament_add_test_label(test_time_source mimick)
 if(TARGET test_time_source)
-  target_link_libraries(test_time_source ${PROJECT_NAME} rcl::rcl)
+  target_link_libraries(test_time_source ${PROJECT_NAME} mimick rcl::rcl)
 endif()
 
 ament_add_ros_isolated_gtest(test_utilities test_utilities.cpp

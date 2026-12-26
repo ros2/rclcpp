@@ -23,12 +23,14 @@
 #include <vector>
 
 #include "rcl/error_handling.h"
+#include "rcl/guard_condition.h"
 #include "rcl/time.h"
 #include "rclcpp/clock.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp/time.hpp"
 #include "rclcpp/time_source.hpp"
 
+#include "../mocking_utils/patch.hpp"
 #include "../utils/rclcpp_gtest_macros.hpp"
 
 using namespace std::chrono_literals;
@@ -677,6 +679,22 @@ TEST_F(TestTimeSource, check_clock_thread_status) {
   ts.attachNode(no_clock_thread_node_);
   ASSERT_FALSE(ts.IsClockThreadJoinable());
   ts.detachNode();
+}
+
+// A node can be destroyed before its clock thread reaches spin(). The thread triggers a guard
+// condition right before that, so hold it up there.
+TEST_F(TestTimeSource, destroy_node_before_clock_thread_spins) {
+  auto mock = mocking_utils::patch(
+    "lib:rclcpp", rcl_trigger_guard_condition,
+    [main_thread = std::this_thread::get_id()](rcl_guard_condition_t * guard_condition) {
+      if (std::this_thread::get_id() != main_thread) {
+        std::this_thread::sleep_for(100ms);
+      }
+      return rmw_trigger_guard_condition(rcl_guard_condition_get_rmw_handle(guard_condition));
+    });
+
+  // If the cancel is lost, the destructor of this node never returns.
+  rclcpp::Node("short_life", rclcpp::NodeOptions().parameter_overrides({{"use_sim_time", true}}));
 }
 
 // A Node-inheriting class
