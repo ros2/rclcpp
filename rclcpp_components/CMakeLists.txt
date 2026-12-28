@@ -76,6 +76,10 @@ if(BUILD_TESTING)
   set(components "")
   add_library(test_component SHARED test/components/test_component.cpp)
   target_link_libraries(test_component PRIVATE component)
+  if(CMAKE_COMPILER_IS_GNUCXX)
+    # Unique symbols would keep the library loaded and hide crashes after it is unloaded
+    target_compile_options(test_component PRIVATE -fno-gnu-unique)
+  endif()
   #rclcpp_components_register_nodes(test_component "test_rclcpp_components::TestComponent")
   set(components "${components}test_rclcpp_components::TestComponentFoo;$<TARGET_FILE:test_component>\n")
   set(components "${components}test_rclcpp_components::TestComponentBar;$<TARGET_FILE:test_component>\n")
@@ -112,6 +116,21 @@ if(BUILD_TESTING)
   if(TARGET test_component_manager_api)
     target_link_libraries(test_component_manager_api component_manager)
   endif()
+
+  # The main() of rclcpp_components_register_node(), with a component that leaves a thread running
+  set(node test_node_main)
+  set(component "test_rclcpp_components::TestComponentThread")
+  set(library_name "$<TARGET_FILE_NAME:test_component>")
+  set(executor "SingleThreadedExecutor")
+  configure_file(src/node_main.cpp.in test_node_main_configured.cpp.in)
+  file(GENERATE OUTPUT test_node_main.cpp
+    INPUT ${CMAKE_CURRENT_BINARY_DIR}/test_node_main_configured.cpp.in)
+  add_executable(test_node_main ${CMAKE_CURRENT_BINARY_DIR}/test_node_main.cpp)
+  target_link_libraries(test_node_main component)
+  ament_add_test(test_node_main
+    COMMAND $<TARGET_FILE:test_node_main>
+    GENERATE_RESULT_FOR_RETURN_CODE_ZERO
+    APPEND_LIBRARY_DIRS "${append_library_dirs}")
 
   ament_add_google_benchmark(benchmark_components
     test/benchmark/benchmark_components.cpp

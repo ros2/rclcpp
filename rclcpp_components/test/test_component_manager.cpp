@@ -14,8 +14,10 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <filesystem>
 #include <memory>
+#include <thread>
 
 #include "rclcpp_components/component_manager.hpp"
 
@@ -102,4 +104,18 @@ TEST_F(TestComponentManager, create_component_factory_invalid)
   EXPECT_THROW(
     auto resources = manager->get_component_resources("invalid_rclcpp_components"),
     rclcpp_components::ComponentManagerException);
+}
+
+// Threads of a component may still run when the manager is gone, so its library has to stay loaded.
+TEST_F(TestComponentManager, library_stays_loaded)
+{
+  auto exec = std::make_shared<rclcpp::executors::SingleThreadedExecutor>();
+  auto manager = std::make_shared<rclcpp_components::ComponentManager>(exec);
+
+  auto resource = manager->get_component_resources("rclcpp_components")[0];
+  resource.first = "test_rclcpp_components::TestComponentThread";
+  manager->create_component_factory(resource)->create_node_instance(rclcpp::NodeOptions());
+
+  manager.reset();
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));
 }

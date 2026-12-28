@@ -39,6 +39,8 @@ int main(int argc, char * argv[])
 
   RCLCPP_DEBUG(logger, "Load library %s", library_name.c_str());
   auto loader = std::make_unique<class_loader::ClassLoader>(library_name);
+  // Never unload the library: threads that it started may still run when the process ends.
+  class_loader::impl::pinLibrary(library_name);
   std::vector<std::string> classes = loader->getAvailableClasses<rclcpp_components::NodeFactory>();
 
   if (std::find(
