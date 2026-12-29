@@ -265,8 +265,15 @@ NodeBase::callback_group_in_node(rclcpp::CallbackGroup::SharedPtr group)
 
 void NodeBase::for_each_callback_group(const CallbackGroupFunction & func)
 {
-  std::lock_guard<std::mutex> lock(callback_groups_mutex_);
-  for (rclcpp::CallbackGroup::WeakPtr & weak_group : this->callback_groups_) {
+  // Only copy the weak pointers with the mutex held. The function may destroy the last reference
+  // to an action server or client, and their deleters call callback_group_in_node(), which locks
+  // the mutex again.
+  std::vector<rclcpp::CallbackGroup::WeakPtr> callback_groups;
+  {
+    std::lock_guard<std::mutex> lock(callback_groups_mutex_);
+    callback_groups = callback_groups_;
+  }
+  for (const rclcpp::CallbackGroup::WeakPtr & weak_group : callback_groups) {
     rclcpp::CallbackGroup::SharedPtr group = weak_group.lock();
     if (group) {
       func(group);

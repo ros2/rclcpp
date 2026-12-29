@@ -17,6 +17,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <vector>
 
 #include "rclcpp/callback_group.hpp"
 #include "rclcpp/client.hpp"
@@ -75,37 +76,52 @@ void CallbackGroup::collect_all_ptrs(
   const std::function<void(const rclcpp::TimerBase::SharedPtr &)> & timer_func,
   const std::function<void(const rclcpp::Waitable::SharedPtr &)> & waitable_func) const
 {
-  std::lock_guard<std::mutex> lock(mutex_);
+  // Only copy the weak pointers with the mutex held. A shared_ptr locked below may turn out to be
+  // the last owner of its entity, and the deleters of action servers and clients call
+  // remove_waitable(), which locks the mutex again.
+  std::vector<rclcpp::SubscriptionBase::WeakPtr> subscription_ptrs;
+  std::vector<rclcpp::ServiceBase::WeakPtr> service_ptrs;
+  std::vector<rclcpp::ClientBase::WeakPtr> client_ptrs;
+  std::vector<rclcpp::TimerBase::WeakPtr> timer_ptrs;
+  std::vector<rclcpp::Waitable::WeakPtr> waitable_ptrs;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    subscription_ptrs = subscription_ptrs_;
+    service_ptrs = service_ptrs_;
+    client_ptrs = client_ptrs_;
+    timer_ptrs = timer_ptrs_;
+    waitable_ptrs = waitable_ptrs_;
+  }
 
-  for (const rclcpp::SubscriptionBase::WeakPtr & weak_ptr : subscription_ptrs_) {
+  for (const rclcpp::SubscriptionBase::WeakPtr & weak_ptr : subscription_ptrs) {
     rclcpp::SubscriptionBase::SharedPtr ref_ptr = weak_ptr.lock();
     if (ref_ptr) {
       sub_func(ref_ptr);
     }
   }
 
-  for (const rclcpp::ServiceBase::WeakPtr & weak_ptr : service_ptrs_) {
+  for (const rclcpp::ServiceBase::WeakPtr & weak_ptr : service_ptrs) {
     rclcpp::ServiceBase::SharedPtr ref_ptr = weak_ptr.lock();
     if (ref_ptr) {
       service_func(ref_ptr);
     }
   }
 
-  for (const rclcpp::ClientBase::WeakPtr & weak_ptr : client_ptrs_) {
+  for (const rclcpp::ClientBase::WeakPtr & weak_ptr : client_ptrs) {
     rclcpp::ClientBase::SharedPtr ref_ptr = weak_ptr.lock();
     if (ref_ptr) {
       client_func(ref_ptr);
     }
   }
 
-  for (const rclcpp::TimerBase::WeakPtr & weak_ptr : timer_ptrs_) {
+  for (const rclcpp::TimerBase::WeakPtr & weak_ptr : timer_ptrs) {
     rclcpp::TimerBase::SharedPtr ref_ptr = weak_ptr.lock();
     if (ref_ptr) {
       timer_func(ref_ptr);
     }
   }
 
-  for (const rclcpp::Waitable::WeakPtr & weak_ptr : waitable_ptrs_) {
+  for (const rclcpp::Waitable::WeakPtr & weak_ptr : waitable_ptrs) {
     rclcpp::Waitable::SharedPtr ref_ptr = weak_ptr.lock();
     if (ref_ptr) {
       waitable_func(ref_ptr);
