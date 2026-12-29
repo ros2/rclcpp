@@ -120,17 +120,15 @@ if(BUILD_TESTING)
   # The main() of rclcpp_components_register_node(), with a component that leaves a thread running
   set(node test_node_main)
   set(component "test_rclcpp_components::TestComponentThread")
-  set(library_name "$<TARGET_FILE_NAME:test_component>")
+  set(library_name "${CMAKE_SHARED_LIBRARY_PREFIX}test_component${CMAKE_SHARED_LIBRARY_SUFFIX}")
   set(executor "SingleThreadedExecutor")
-  configure_file(src/node_main.cpp.in test_node_main_configured.cpp.in)
-  file(GENERATE OUTPUT test_node_main.cpp
-    INPUT ${CMAKE_CURRENT_BINARY_DIR}/test_node_main_configured.cpp.in)
+  configure_file(src/node_main.cpp.in test_node_main.cpp)
   add_executable(test_node_main ${CMAKE_CURRENT_BINARY_DIR}/test_node_main.cpp)
   target_link_libraries(test_node_main component)
   ament_add_test(test_node_main
     COMMAND $<TARGET_FILE:test_node_main>
     GENERATE_RESULT_FOR_RETURN_CODE_ZERO
-    APPEND_LIBRARY_DIRS "${append_library_dirs}")
+    APPEND_LIBRARY_DIRS "$<TARGET_FILE_DIR:test_component>")
 
   ament_add_google_benchmark(benchmark_components
     test/benchmark/benchmark_components.cpp
