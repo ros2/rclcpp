@@ -48,11 +48,46 @@ inline constexpr bool always_false_v = false;
 template<typename T, typename ... Ts>
 inline constexpr bool is_one_of_v = (std::is_same_v<T, Ts>|| ...);
 
-template<typename T, typename VariantT>
-inline constexpr bool is_variant_alternative_v = false;
+template<typename T>
+struct SignatureCandidate
+{
+  struct Tag {using type = T;};
+  static Tag select(T);
+};
+
+template<typename ... Ts>
+struct SignatureCandidates : SignatureCandidate<Ts>...
+{
+  using SignatureCandidate<Ts>::select ...;
+};
+
+/// Find the signature in VariantT which is used for a callback, void if there is none.
+/**
+ * This is the alternative that assigning T to VariantT would select, without instantiating
+ * the variant. A callback with another signature is converted if possible, e.g. one which takes
+ * the message by value is called through the const reference signature.
+ */
+template<typename T, typename VariantT, typename = void>
+struct SelectSignature
+{
+  using type = void;
+};
 
 template<typename T, typename ... Ts>
-inline constexpr bool is_variant_alternative_v<T, std::variant<Ts...>> = is_one_of_v<T, Ts...>;
+struct SelectSignature<T, std::variant<Ts...>, std::enable_if_t<is_one_of_v<T, Ts...>>>
+{
+  using type = T;
+};
+
+template<typename T, typename ... Ts>
+struct SelectSignature<
+  T, std::variant<Ts...>,
+  std::enable_if_t<
+    !is_one_of_v<T, Ts...>,
+    std::void_t<decltype(SignatureCandidates<Ts...>::select(std::declval<T>()))>>>
+{
+  using type = typename decltype(SignatureCandidates<Ts...>::select(std::declval<T>()))::type;
+};
 
 template<typename MessageT, typename AllocatorT>
 struct MessageDeleterHelper
@@ -403,10 +438,10 @@ public:
     // converted to one another, e.g. shared_ptr and unique_ptr.
     using scbth = detail::SubscriptionCallbackTypeHelper<MessageT, CallbackT>;
 
-    using CallbackType = typename scbth::callback_type;
+    using CallbackType = typename detail::SelectSignature<
+      typename scbth::callback_type, typename HelperT::variant_type>::type;
     static_assert(
-      detail::is_variant_alternative_v<CallbackType, typename HelperT::variant_type>,
-      "unsupported subscription callback signature");
+      !std::is_void_v<CallbackType>, "unsupported subscription callback signature");
 
     CallbackType typed_callback = static_cast<CallbackType>(callback);
     if (typed_callback) {

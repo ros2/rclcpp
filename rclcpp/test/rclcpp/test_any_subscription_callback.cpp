@@ -361,6 +361,42 @@ TEST_F(TestAnySubscriptionCallbackTA, disable_enable_callbacks_type_adapter) {
   EXPECT_EQ(2, callback_count.load());
 }
 
+// Taking the message by value is not a signature of its own, it uses the const reference one.
+TEST_F(TestAnySubscriptionCallback, message_by_value) {
+  int callback_count = 0;
+  rclcpp::AnySubscriptionCallback<test_msgs::msg::Empty> asc;
+
+  asc.set([&callback_count](test_msgs::msg::Empty) {++callback_count;});
+  EXPECT_TRUE(asc.use_take_shared_method());
+  asc.dispatch(msg_shared_ptr_, message_info_);
+  asc.dispatch_intra_process(msg_shared_ptr_, message_info_);
+  asc.dispatch_intra_process(get_unique_ptr_msg(), message_info_);
+  EXPECT_EQ(3, callback_count);
+
+  asc.set([&callback_count](test_msgs::msg::Empty, rclcpp::MessageInfo) {++callback_count;});
+  asc.dispatch(msg_shared_ptr_, message_info_);
+  EXPECT_EQ(4, callback_count);
+
+  asc.set(std::function<void(test_msgs::msg::Empty)>());
+  EXPECT_THROW(asc.dispatch(msg_shared_ptr_, message_info_), std::runtime_error);
+}
+
+TEST_F(TestAnySubscriptionCallbackTA, message_by_value_type_adapter) {
+  int custom_count = 0;
+  int ros_count = 0;
+  rclcpp::AnySubscriptionCallback<MyTA> asc;
+
+  asc.set([&custom_count](MyEmpty) {++custom_count;});
+  asc.dispatch(std::make_shared<test_msgs::msg::Empty>(), message_info_);
+  asc.dispatch_intra_process(msg_shared_ptr_, message_info_);
+  EXPECT_EQ(2, custom_count);
+
+  asc.set([&ros_count](test_msgs::msg::Empty) {++ros_count;});
+  asc.dispatch(std::make_shared<test_msgs::msg::Empty>(), message_info_);
+  asc.dispatch_intra_process(msg_shared_ptr_, message_info_);
+  EXPECT_EQ(2, ros_count);
+}
+
 //
 // Parameterized test to test across all callback types and dispatch types.
 //
