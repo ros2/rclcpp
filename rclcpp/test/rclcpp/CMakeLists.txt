@@ -504,6 +504,12 @@ if(TARGET test_executors_spin)
   target_link_libraries(test_executors_spin ${PROJECT_NAME} test_msgs::test_msgs)
 endif()
 
+if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND MSVC)
+  foreach(target test_executors test_executors_entities test_executors_spin)
+    target_compile_options(${target} PRIVATE "/bigobj")
+  endforeach()
+endif()
+
 ament_add_ros_isolated_gtest(
   test_executors_timer_cancel_behavior
   executors/test_executors_timer_cancel_behavior.cpp
