@@ -17,6 +17,7 @@
 
 #include <memory>
 #include <new>
+#include <type_traits>
 #include <utility>
 
 #include "rclcpp/visibility_control.hpp"
@@ -38,6 +39,19 @@ RCLCPP_PUBLIC
 std::shared_ptr<void>
 adopt_in_library(void * object, void (* destroy)(void *), std::align_val_t alignment);
 
+// Detect enable_shared_from_this, including an accessible inherited specialization.
+template<typename T>
+void detect_enable_shared_from_this(const std::enable_shared_from_this<T> *);
+
+template<typename T, typename = void>
+struct HasEnableSharedFromThis
+  : std::is_base_of<std::enable_shared_from_this<T>, T> {};
+
+template<typename T>
+struct HasEnableSharedFromThis<T, std::void_t<decltype(
+    rclcpp::detail::detect_enable_shared_from_this(std::declval<const T *>()))>>
+  : std::true_type {};
+
 /// Like std::make_shared, but with the code of the control block in the rclcpp library.
 /**
  * A weak_ptr can outlive the library which created the object, e.g. an unloaded plugin, and
@@ -49,6 +63,10 @@ template<typename T, typename ... Args>
 std::shared_ptr<T>
 make_shared_in_library(Args && ... args)
 {
+  static_assert(
+    !HasEnableSharedFromThis<T>::value,
+    "make_shared_in_library does not support std::enable_shared_from_this");
+
   constexpr std::align_val_t alignment{alignof(T)};
   void * memory = ::operator new(sizeof(T), alignment);
   T * object = nullptr;

@@ -52,6 +52,15 @@ struct alignas(64) OverAlignedObject
   int value{42};
 };
 
+struct SharedFromThisBase
+  : std::enable_shared_from_this<SharedFromThisBase> {};
+
+struct SharedFromThisDerived : SharedFromThisBase {};
+
+static_assert(!rclcpp::detail::HasEnableSharedFromThis<CountedObject>::value);
+static_assert(rclcpp::detail::HasEnableSharedFromThis<SharedFromThisBase>::value);
+static_assert(rclcpp::detail::HasEnableSharedFromThis<SharedFromThisDerived>::value);
+
 }  // namespace
 
 TEST(TestMakeSharedInLibrary, destroys_object_once)
