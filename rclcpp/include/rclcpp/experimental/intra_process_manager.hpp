@@ -26,6 +26,7 @@
 #include <iterator>
 #include <memory>
 #include <stdexcept>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -743,10 +744,15 @@ private:
         } else {
           // Copy the message since we have additional subscriptions to serve
           Deleter deleter = message.get_deleter();
-          auto ptr = MessageAllocTraits::allocate(allocator, 1);
-          MessageAllocTraits::construct(allocator, ptr, *message);
+          if constexpr (std::is_same_v<Deleter, std::default_delete<MessageT>>) {
+            MessageUniquePtr copy(new MessageT(*message), deleter);
+            subscription->provide_intra_process_data(std::move(copy));
+          } else {
+            auto ptr = MessageAllocTraits::allocate(allocator, 1);
+            MessageAllocTraits::construct(allocator, ptr, *message);
 
-          subscription->provide_intra_process_data(MessageUniquePtr(ptr, deleter));
+            subscription->provide_intra_process_data(MessageUniquePtr(ptr, deleter));
+          }
         }
 
         continue;

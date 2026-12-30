@@ -442,19 +442,30 @@ public:
   create_custom_unique_ptr_from_custom_shared_ptr_message(
     const std::shared_ptr<const SubscribedType> & message)
   {
-    auto ptr = SubscribedTypeAllocatorTraits::allocate(subscribed_type_allocator_, 1);
-    SubscribedTypeAllocatorTraits::construct(subscribed_type_allocator_, ptr, *message);
-    return std::unique_ptr<SubscribedType, SubscribedTypeDeleter>(ptr, subscribed_type_deleter_);
+    if constexpr (std::is_same_v<SubscribedTypeDeleter, std::default_delete<SubscribedType>>) {
+      return std::unique_ptr<SubscribedType, SubscribedTypeDeleter>(new SubscribedType(*message));
+    } else {
+      auto ptr = SubscribedTypeAllocatorTraits::allocate(subscribed_type_allocator_, 1);
+      SubscribedTypeAllocatorTraits::construct(subscribed_type_allocator_, ptr, *message);
+      return std::unique_ptr<SubscribedType, SubscribedTypeDeleter>(ptr, subscribed_type_deleter_);
+    }
   }
 
   std::unique_ptr<SubscribedType, SubscribedTypeDeleter>
   convert_ros_message_to_custom_type_unique_ptr(const ROSMessageType & msg)
   {
     if constexpr (rclcpp::TypeAdapter<MessageT>::is_specialized::value) {
-      auto ptr = SubscribedTypeAllocatorTraits::allocate(subscribed_type_allocator_, 1);
-      SubscribedTypeAllocatorTraits::construct(subscribed_type_allocator_, ptr);
-      rclcpp::TypeAdapter<MessageT>::convert_to_custom(msg, *ptr);
-      return std::unique_ptr<SubscribedType, SubscribedTypeDeleter>(ptr, subscribed_type_deleter_);
+      if constexpr (std::is_same_v<SubscribedTypeDeleter, std::default_delete<SubscribedType>>) {
+        std::unique_ptr<SubscribedType, SubscribedTypeDeleter> ptr(new SubscribedType());
+        rclcpp::TypeAdapter<MessageT>::convert_to_custom(msg, *ptr);
+        return ptr;
+      } else {
+        auto ptr = SubscribedTypeAllocatorTraits::allocate(subscribed_type_allocator_, 1);
+        SubscribedTypeAllocatorTraits::construct(subscribed_type_allocator_, ptr);
+        rclcpp::TypeAdapter<MessageT>::convert_to_custom(msg, *ptr);
+        return std::unique_ptr<SubscribedType, SubscribedTypeDeleter>(
+          ptr, subscribed_type_deleter_);
+      }
     } else {
       throw std::runtime_error(
               "convert_ros_message_to_custom_type_unique_ptr "
