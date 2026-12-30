@@ -45,6 +45,15 @@ namespace detail
 template<class>
 inline constexpr bool always_false_v = false;
 
+template<typename T, typename ... Ts>
+inline constexpr bool is_one_of_v = (std::is_same_v<T, Ts>|| ...);
+
+template<typename T, typename VariantT>
+inline constexpr bool is_variant_alternative_v = false;
+
+template<typename T, typename ... Ts>
+inline constexpr bool is_variant_alternative_v<T, std::variant<Ts...>> = is_one_of_v<T, Ts...>;
+
 template<typename MessageT, typename AllocatorT>
 struct MessageDeleterHelper
 {
@@ -365,7 +374,7 @@ public:
   }
 
   AnySubscriptionCallback(const AnySubscriptionCallback & other)
-  : callback_variant_(other.callback_variant_),
+  : callback_holder_(other.callback_holder_ ? other.callback_holder_->clone() : nullptr),
     callback_disabled_(other.callback_disabled_.load()),
     subscribed_type_allocator_(other.subscribed_type_allocator_),
     subscribed_type_deleter_(other.subscribed_type_deleter_),
@@ -394,9 +403,17 @@ public:
     // converted to one another, e.g. shared_ptr and unique_ptr.
     using scbth = detail::SubscriptionCallbackTypeHelper<MessageT, CallbackT>;
 
-    // Use the discovered type to force the type of callback when assigning
-    // into the variant.
-    callback_variant_ = static_cast<typename scbth::callback_type>(callback);
+    using CallbackType = typename scbth::callback_type;
+    static_assert(
+      detail::is_variant_alternative_v<CallbackType, typename HelperT::variant_type>,
+      "unsupported subscription callback signature");
+
+    CallbackType typed_callback = static_cast<CallbackType>(callback);
+    if (typed_callback) {
+      callback_holder_ = std::make_unique<CallbackHolder<CallbackType>>(std::move(typed_callback));
+    } else {
+      callback_holder_.reset();
+    }
 
     // Return copy of self for easier testing, normally will be compiled out.
     return *this;
@@ -491,96 +508,12 @@ public:
       return;
     }
     TRACETOOLS_TRACEPOINT(callback_start, static_cast<const void *>(this), false);
-    // Check if the variant is "unset", throw if it is.
-    if (callback_variant_.index() == 0) {
-      if (std::get<0>(callback_variant_) == nullptr) {
-        // This can happen if it is default initialized, or if it is assigned nullptr.
-        throw std::runtime_error("dispatch called on an unset AnySubscriptionCallback");
-      }
+    if (!callback_holder_) {
+      // This can happen if it is default initialized, or if it is assigned nullptr.
+      throw std::runtime_error("dispatch called on an unset AnySubscriptionCallback");
     }
     // Dispatch.
-    std::visit(
-      [&message, &message_info, this](auto && callback) {
-        using T = std::decay_t<decltype(callback)>;
-        static constexpr bool is_ta = rclcpp::TypeAdapter<MessageT>::is_specialized::value;
-
-        // conditions for output is custom message
-        if constexpr (is_ta && std::is_same_v<T, ConstRefCallback>) {
-          // TODO(wjwwood): consider avoiding heap allocation for small messages
-          //   maybe something like:
-          // if constexpr (rosidl_generator_traits::has_fixed_size<T> && sizeof(T) < N) {
-          //   ... on stack
-          // }
-          auto local_message = convert_ros_message_to_custom_type_unique_ptr(*message);
-          callback(*local_message);
-        } else if constexpr (is_ta && std::is_same_v<T, ConstRefWithInfoCallback>) {  // NOLINT
-          auto local_message = convert_ros_message_to_custom_type_unique_ptr(*message);
-          callback(*local_message, message_info);
-        } else if constexpr (is_ta && std::is_same_v<T, UniquePtrCallback>) {
-          callback(convert_ros_message_to_custom_type_unique_ptr(*message));
-        } else if constexpr (is_ta && std::is_same_v<T, UniquePtrWithInfoCallback>) {
-          callback(convert_ros_message_to_custom_type_unique_ptr(*message), message_info);
-        } else if constexpr (  // NOLINT[readability/braces]
-          is_ta && (
-            std::is_same_v<T, SharedConstPtrCallback>||
-            std::is_same_v<T, ConstRefSharedConstPtrCallback>||
-            std::is_same_v<T, SharedPtrCallback>
-        ))
-        {
-          callback(convert_ros_message_to_custom_type_unique_ptr(*message));
-        } else if constexpr (  // NOLINT[readability/braces]
-          is_ta && (
-            std::is_same_v<T, SharedConstPtrWithInfoCallback>||
-            std::is_same_v<T, ConstRefSharedConstPtrWithInfoCallback>||
-            std::is_same_v<T, SharedPtrWithInfoCallback>
-        ))
-        {
-          callback(convert_ros_message_to_custom_type_unique_ptr(*message), message_info);
-        }
-        // conditions for output is ros message
-        else if constexpr (std::is_same_v<T, ConstRefROSMessageCallback>) {  // NOLINT
-          callback(*message);
-        } else if constexpr (std::is_same_v<T, ConstRefWithInfoROSMessageCallback>) {
-          callback(*message, message_info);
-        } else if constexpr (std::is_same_v<T, UniquePtrROSMessageCallback>) {
-          callback(create_ros_unique_ptr_from_ros_shared_ptr_message(message));
-        } else if constexpr (std::is_same_v<T, UniquePtrWithInfoROSMessageCallback>) {
-          callback(create_ros_unique_ptr_from_ros_shared_ptr_message(message), message_info);
-        } else if constexpr (  // NOLINT[readability/braces]
-          std::is_same_v<T, SharedConstPtrROSMessageCallback>||
-          std::is_same_v<T, ConstRefSharedConstPtrROSMessageCallback>||
-          std::is_same_v<T, SharedPtrROSMessageCallback>)
-        {
-          callback(message);
-        } else if constexpr (  // NOLINT[readability/braces]
-          std::is_same_v<T, SharedConstPtrWithInfoROSMessageCallback>||
-          std::is_same_v<T, ConstRefSharedConstPtrWithInfoROSMessageCallback>||
-          std::is_same_v<T, SharedPtrWithInfoROSMessageCallback>)
-        {
-          callback(message, message_info);
-        }
-        // condition to catch SerializedMessage types
-        else if constexpr (  // NOLINT[readability/braces]
-          std::is_same_v<T, ConstRefSerializedMessageCallback>||
-          std::is_same_v<T, ConstRefSerializedMessageWithInfoCallback>||
-          std::is_same_v<T, UniquePtrSerializedMessageCallback>||
-          std::is_same_v<T, UniquePtrSerializedMessageWithInfoCallback>||
-          std::is_same_v<T, SharedConstPtrSerializedMessageCallback>||
-          std::is_same_v<T, SharedConstPtrSerializedMessageWithInfoCallback>||
-          std::is_same_v<T, ConstRefSharedConstPtrSerializedMessageCallback>||
-          std::is_same_v<T, ConstRefSharedConstPtrSerializedMessageWithInfoCallback>||
-          std::is_same_v<T, SharedPtrSerializedMessageCallback>||
-          std::is_same_v<T, SharedPtrSerializedMessageWithInfoCallback>)
-        {
-          throw std::runtime_error(
-            "Cannot dispatch std::shared_ptr<ROSMessageType> message "
-            "to rclcpp::SerializedMessage");
-        }
-        // condition to catch unhandled callback types
-        else {  // NOLINT[readability/braces]
-          static_assert(detail::always_false_v<T>, "unhandled callback type");
-        }
-      }, callback_variant_);
+    callback_holder_->dispatch_ros_message(*this, message, message_info);
     TRACETOOLS_TRACEPOINT(callback_end, static_cast<const void *>(this));
   }
 
@@ -595,76 +528,12 @@ public:
       return;
     }
     TRACETOOLS_TRACEPOINT(callback_start, static_cast<const void *>(this), false);
-    // Check if the variant is "unset", throw if it is.
-    if (callback_variant_.index() == 0) {
-      if (std::get<0>(callback_variant_) == nullptr) {
-        // This can happen if it is default initialized, or if it is assigned nullptr.
-        throw std::runtime_error("dispatch called on an unset AnySubscriptionCallback");
-      }
+    if (!callback_holder_) {
+      // This can happen if it is default initialized, or if it is assigned nullptr.
+      throw std::runtime_error("dispatch called on an unset AnySubscriptionCallback");
     }
     // Dispatch.
-    std::visit(
-      [&serialized_message, &message_info, this](auto && callback) {
-        using T = std::decay_t<decltype(callback)>;
-
-        // condition to catch SerializedMessage types
-        if constexpr (std::is_same_v<T, ConstRefSerializedMessageCallback>) {
-          callback(*serialized_message);
-        } else if constexpr (std::is_same_v<T, ConstRefSerializedMessageWithInfoCallback>) {
-          callback(*serialized_message, message_info);
-        } else if constexpr (std::is_same_v<T, UniquePtrSerializedMessageCallback>) {
-          callback(create_serialized_message_unique_ptr_from_shared_ptr(serialized_message));
-        } else if constexpr (std::is_same_v<T, UniquePtrSerializedMessageWithInfoCallback>) {
-          callback(
-            create_serialized_message_unique_ptr_from_shared_ptr(serialized_message),
-            message_info);
-        } else if constexpr (  // NOLINT[readability/braces]
-          std::is_same_v<T, SharedConstPtrSerializedMessageCallback>||
-          std::is_same_v<T, ConstRefSharedConstPtrSerializedMessageCallback>||
-          std::is_same_v<T, SharedPtrSerializedMessageCallback>)
-        {
-          callback(create_serialized_message_unique_ptr_from_shared_ptr(serialized_message));
-        } else if constexpr (  // NOLINT[readability/braces]
-          std::is_same_v<T, SharedConstPtrSerializedMessageWithInfoCallback>||
-          std::is_same_v<T, ConstRefSharedConstPtrSerializedMessageWithInfoCallback>||
-          std::is_same_v<T, SharedPtrSerializedMessageWithInfoCallback>)
-        {
-          callback(
-            create_serialized_message_unique_ptr_from_shared_ptr(serialized_message),
-            message_info);
-        }
-        // conditions for output anything else
-        else if constexpr (  // NOLINT[whitespace/newline]
-          std::is_same_v<T, ConstRefCallback>||
-          std::is_same_v<T, ConstRefROSMessageCallback>||
-          std::is_same_v<T, ConstRefWithInfoCallback>||
-          std::is_same_v<T, ConstRefWithInfoROSMessageCallback>||
-          std::is_same_v<T, UniquePtrCallback>||
-          std::is_same_v<T, UniquePtrROSMessageCallback>||
-          std::is_same_v<T, UniquePtrWithInfoCallback>||
-          std::is_same_v<T, UniquePtrWithInfoROSMessageCallback>||
-          std::is_same_v<T, SharedConstPtrCallback>||
-          std::is_same_v<T, SharedConstPtrROSMessageCallback>||
-          std::is_same_v<T, SharedConstPtrWithInfoCallback>||
-          std::is_same_v<T, SharedConstPtrWithInfoROSMessageCallback>||
-          std::is_same_v<T, ConstRefSharedConstPtrCallback>||
-          std::is_same_v<T, ConstRefSharedConstPtrROSMessageCallback>||
-          std::is_same_v<T, ConstRefSharedConstPtrWithInfoCallback>||
-          std::is_same_v<T, ConstRefSharedConstPtrWithInfoROSMessageCallback>||
-          std::is_same_v<T, SharedPtrCallback>||
-          std::is_same_v<T, SharedPtrROSMessageCallback>||
-          std::is_same_v<T, SharedPtrWithInfoCallback>||
-          std::is_same_v<T, SharedPtrWithInfoROSMessageCallback>)
-        {
-          throw std::runtime_error(
-            "cannot dispatch rclcpp::SerializedMessage to "
-            "non-rclcpp::SerializedMessage callbacks");
-        }
-        // condition to catch unhandled callback types
-        else {  // NOLINT[readability/braces]
-          static_assert(detail::always_false_v<T>, "unhandled callback type");
-        }
-      }, callback_variant_);
+    callback_holder_->dispatch_serialized_message(*this, serialized_message, message_info);
     TRACETOOLS_TRACEPOINT(callback_end, static_cast<const void *>(this));
   }
 
@@ -678,127 +547,12 @@ public:
       return;
     }
     TRACETOOLS_TRACEPOINT(callback_start, static_cast<const void *>(this), true);
-    // Check if the variant is "unset", throw if it is.
-    if (callback_variant_.index() == 0) {
-      if (std::get<0>(callback_variant_) == nullptr) {
-        // This can happen if it is default initialized, or if it is assigned nullptr.
-        throw std::runtime_error("dispatch called on an unset AnySubscriptionCallback");
-      }
+    if (!callback_holder_) {
+      // This can happen if it is default initialized, or if it is assigned nullptr.
+      throw std::runtime_error("dispatch called on an unset AnySubscriptionCallback");
     }
     // Dispatch.
-    std::visit(
-      [&message, &message_info, this](auto && callback) {
-        using T = std::decay_t<decltype(callback)>;
-        static constexpr bool is_ta = rclcpp::TypeAdapter<MessageT>::is_specialized::value;
-
-        // conditions for custom type
-        if constexpr (is_ta && std::is_same_v<T, ConstRefCallback>) {
-          callback(*message);
-        } else if constexpr (is_ta && std::is_same_v<T, ConstRefWithInfoCallback>) {  // NOLINT
-          callback(*message, message_info);
-        } else if constexpr (  // NOLINT[readability/braces]
-          is_ta && (
-            std::is_same_v<T, UniquePtrCallback>||
-            std::is_same_v<T, SharedPtrCallback>
-        ))
-        {
-          callback(create_custom_unique_ptr_from_custom_shared_ptr_message(message));
-        } else if constexpr (  // NOLINT[readability/braces]
-          is_ta && (
-            std::is_same_v<T, UniquePtrWithInfoCallback>||
-            std::is_same_v<T, SharedPtrWithInfoCallback>
-        ))
-        {
-          callback(create_custom_unique_ptr_from_custom_shared_ptr_message(message), message_info);
-        } else if constexpr (  // NOLINT[readability/braces]
-          is_ta && (
-            std::is_same_v<T, SharedConstPtrCallback>||
-            std::is_same_v<T, ConstRefSharedConstPtrCallback>
-        ))
-        {
-          callback(message);
-        } else if constexpr (  // NOLINT[readability/braces]
-          is_ta && (
-            std::is_same_v<T, SharedConstPtrWithInfoCallback>||
-            std::is_same_v<T, ConstRefSharedConstPtrWithInfoCallback>
-        ))
-        {
-          callback(message, message_info);
-        }
-        // conditions for ros message type
-        else if constexpr (std::is_same_v<T, ConstRefROSMessageCallback>) {  // NOLINT[readability/braces]
-          if constexpr (is_ta) {
-            auto local = convert_custom_type_to_ros_message_unique_ptr(*message);
-            callback(*local);
-          } else {
-            callback(*message);
-          }
-        } else if constexpr (std::is_same_v<T, ConstRefWithInfoROSMessageCallback>) {  // NOLINT[readability/braces]
-          if constexpr (is_ta) {
-            auto local = convert_custom_type_to_ros_message_unique_ptr(*message);
-            callback(*local, message_info);
-          } else {
-            callback(*message, message_info);
-          }
-        } else if constexpr (  // NOLINT[readability/braces]
-          std::is_same_v<T, UniquePtrROSMessageCallback>||
-          std::is_same_v<T, SharedPtrROSMessageCallback>)
-        {
-          if constexpr (is_ta) {
-            callback(convert_custom_type_to_ros_message_unique_ptr(*message));
-          } else {
-            callback(create_ros_unique_ptr_from_ros_shared_ptr_message(message));
-          }
-        } else if constexpr (  // NOLINT[readability/braces]
-          std::is_same_v<T, UniquePtrWithInfoROSMessageCallback>||
-          std::is_same_v<T, SharedPtrWithInfoROSMessageCallback>)
-        {
-          if constexpr (is_ta) {
-            callback(convert_custom_type_to_ros_message_unique_ptr(*message), message_info);
-          } else {
-            callback(create_ros_unique_ptr_from_ros_shared_ptr_message(message), message_info);
-          }
-        } else if constexpr (  // NOLINT[readability/braces]
-          std::is_same_v<T, SharedConstPtrROSMessageCallback>||
-          std::is_same_v<T, ConstRefSharedConstPtrROSMessageCallback>)
-        {
-          if constexpr (is_ta) {
-            callback(convert_custom_type_to_ros_message_unique_ptr(*message));
-          } else {
-            callback(message);
-          }
-        } else if constexpr (  // NOLINT[readability/braces]
-          std::is_same_v<T, SharedConstPtrWithInfoROSMessageCallback>||
-          std::is_same_v<T, ConstRefSharedConstPtrWithInfoROSMessageCallback>)
-        {
-          if constexpr (is_ta) {
-            callback(convert_custom_type_to_ros_message_unique_ptr(*message), message_info);
-          } else {
-            callback(message, message_info);
-          }
-        }
-        // condition to catch SerializedMessage types
-        else if constexpr (  // NOLINT[readability/braces]
-          std::is_same_v<T, ConstRefSerializedMessageCallback>||
-          std::is_same_v<T, ConstRefSerializedMessageWithInfoCallback>||
-          std::is_same_v<T, UniquePtrSerializedMessageCallback>||
-          std::is_same_v<T, UniquePtrSerializedMessageWithInfoCallback>||
-          std::is_same_v<T, SharedConstPtrSerializedMessageCallback>||
-          std::is_same_v<T, SharedConstPtrSerializedMessageWithInfoCallback>||
-          std::is_same_v<T, ConstRefSharedConstPtrSerializedMessageCallback>||
-          std::is_same_v<T, ConstRefSharedConstPtrSerializedMessageWithInfoCallback>||
-          std::is_same_v<T, SharedPtrSerializedMessageCallback>||
-          std::is_same_v<T, SharedPtrSerializedMessageWithInfoCallback>)
-        {
-          throw std::runtime_error(
-            "Cannot dispatch std::shared_ptr<const ROSMessageType> message "
-            "to rclcpp::SerializedMessage");
-        }
-        // condition to catch unhandled callback types
-        else {  // NOLINT[readability/braces]
-          static_assert(detail::always_false_v<T>, "unhandled callback type");
-        }
-      }, callback_variant_);
+    callback_holder_->dispatch_intra_process_shared(*this, message, message_info);
     TRACETOOLS_TRACEPOINT(callback_end, static_cast<const void *>(this));
   }
 
@@ -812,201 +566,564 @@ public:
       return;
     }
     TRACETOOLS_TRACEPOINT(callback_start, static_cast<const void *>(this), true);
-    // Check if the variant is "unset", throw if it is.
-    if (callback_variant_.index() == 0) {
-      if (std::get<0>(callback_variant_) == nullptr) {
-        // This can happen if it is default initialized, or if it is assigned nullptr.
-        throw std::runtime_error("dispatch called on an unset AnySubscriptionCallback");
-      }
+    if (!callback_holder_) {
+      // This can happen if it is default initialized, or if it is assigned nullptr.
+      throw std::runtime_error("dispatch called on an unset AnySubscriptionCallback");
     }
     // Dispatch.
-    std::visit(
-      [&message, &message_info, this](auto && callback) {
-        // clang complains that 'this' lambda capture is unused, which is true
-        // in *some* specializations of this template, but not others.  Just
-        // quiet it down.
-        (void)this;
-
-        using T = std::decay_t<decltype(callback)>;
-        static constexpr bool is_ta = rclcpp::TypeAdapter<MessageT>::is_specialized::value;
-
-        // conditions for custom type
-        if constexpr (is_ta && std::is_same_v<T, ConstRefCallback>) {
-          callback(*message);
-        } else if constexpr (is_ta && std::is_same_v<T, ConstRefWithInfoCallback>) {  // NOLINT
-          callback(*message, message_info);
-        } else if constexpr (  // NOLINT[readability/braces]
-          is_ta && (
-            std::is_same_v<T, UniquePtrCallback>||
-            std::is_same_v<T, SharedPtrCallback>))
-        {
-          callback(std::move(message));
-        } else if constexpr (  // NOLINT[readability/braces]
-          is_ta && (
-            std::is_same_v<T, UniquePtrWithInfoCallback>||
-            std::is_same_v<T, SharedPtrWithInfoCallback>
-        ))
-        {
-          callback(std::move(message), message_info);
-        } else if constexpr (  // NOLINT[readability/braces]
-          is_ta && (
-            std::is_same_v<T, SharedConstPtrCallback>||
-            std::is_same_v<T, ConstRefSharedConstPtrCallback>
-        ))
-        {
-          callback(std::move(message));
-        } else if constexpr (  // NOLINT[readability/braces]
-          is_ta && (
-            std::is_same_v<T, SharedConstPtrWithInfoCallback>||
-            std::is_same_v<T, ConstRefSharedConstPtrWithInfoCallback>
-        ))
-        {
-          callback(std::move(message), message_info);
-        }
-        // conditions for ros message type
-        else if constexpr (std::is_same_v<T, ConstRefROSMessageCallback>) {  // NOLINT[readability/braces]
-          if constexpr (is_ta) {
-            auto local = convert_custom_type_to_ros_message_unique_ptr(*message);
-            callback(*local);
-          } else {
-            callback(*message);
-          }
-        } else if constexpr (std::is_same_v<T, ConstRefWithInfoROSMessageCallback>) {  // NOLINT[readability/braces]
-          if constexpr (is_ta) {
-            auto local = convert_custom_type_to_ros_message_unique_ptr(*message);
-            callback(*local, message_info);
-          } else {
-            callback(*message, message_info);
-          }
-        } else if constexpr (  // NOLINT[readability/braces]
-          std::is_same_v<T, UniquePtrROSMessageCallback>||
-          std::is_same_v<T, SharedPtrROSMessageCallback>)
-        {
-          if constexpr (is_ta) {
-            callback(convert_custom_type_to_ros_message_unique_ptr(*message));
-          } else {
-            callback(std::move(message));
-          }
-        } else if constexpr (  // NOLINT[readability/braces]
-          std::is_same_v<T, UniquePtrWithInfoROSMessageCallback>||
-          std::is_same_v<T, SharedPtrWithInfoROSMessageCallback>)
-        {
-          if constexpr (is_ta) {
-            callback(convert_custom_type_to_ros_message_unique_ptr(*message), message_info);
-          } else {
-            callback(std::move(message), message_info);
-          }
-        } else if constexpr (  // NOLINT[readability/braces]
-          std::is_same_v<T, SharedConstPtrROSMessageCallback>||
-          std::is_same_v<T, ConstRefSharedConstPtrROSMessageCallback>)
-        {
-          if constexpr (is_ta) {
-            callback(convert_custom_type_to_ros_message_unique_ptr(*message));
-          } else {
-            callback(std::move(message));
-          }
-        } else if constexpr (  // NOLINT[readability/braces]
-          std::is_same_v<T, SharedConstPtrWithInfoROSMessageCallback>||
-          std::is_same_v<T, ConstRefSharedConstPtrWithInfoROSMessageCallback>)
-        {
-          if constexpr (is_ta) {
-            callback(convert_custom_type_to_ros_message_unique_ptr(*message), message_info);
-          } else {
-            callback(std::move(message), message_info);
-          }
-        }
-        // condition to catch SerializedMessage types
-        else if constexpr (  // NOLINT[readability/braces]
-          std::is_same_v<T, ConstRefSerializedMessageCallback>||
-          std::is_same_v<T, ConstRefSerializedMessageWithInfoCallback>||
-          std::is_same_v<T, UniquePtrSerializedMessageCallback>||
-          std::is_same_v<T, UniquePtrSerializedMessageWithInfoCallback>||
-          std::is_same_v<T, SharedConstPtrSerializedMessageCallback>||
-          std::is_same_v<T, SharedConstPtrSerializedMessageWithInfoCallback>||
-          std::is_same_v<T, ConstRefSharedConstPtrSerializedMessageCallback>||
-          std::is_same_v<T, ConstRefSharedConstPtrSerializedMessageWithInfoCallback>||
-          std::is_same_v<T, SharedPtrSerializedMessageCallback>||
-          std::is_same_v<T, SharedPtrSerializedMessageWithInfoCallback>)
-        {
-          throw std::runtime_error(
-            "Cannot dispatch std::unique_ptr<ROSMessageType, ROSMessageTypeDeleter> message "
-            "to rclcpp::SerializedMessage");
-        }
-        // condition to catch unhandled callback types
-        else {  // NOLINT[readability/braces]
-          static_assert(detail::always_false_v<T>, "unhandled callback type");
-        }
-      }, callback_variant_);
+    callback_holder_->dispatch_intra_process_unique(*this, message, message_info);
     TRACETOOLS_TRACEPOINT(callback_end, static_cast<const void *>(this));
   }
 
-  constexpr
   bool
   use_take_shared_method() const
   {
-    return
-      std::holds_alternative<SharedConstPtrCallback>(callback_variant_) ||
-      std::holds_alternative<SharedConstPtrWithInfoCallback>(callback_variant_) ||
-      std::holds_alternative<ConstRefSharedConstPtrCallback>(callback_variant_) ||
-      std::holds_alternative<ConstRefSharedConstPtrWithInfoCallback>(callback_variant_) ||
-      std::holds_alternative<ConstRefCallback>(callback_variant_) ||
-      std::holds_alternative<ConstRefWithInfoCallback>(callback_variant_);
+    return callback_holder_ && callback_holder_->use_take_shared_method();
   }
 
-  constexpr
   bool
   is_serialized_message_callback() const
   {
-    return
-      std::holds_alternative<ConstRefSerializedMessageCallback>(callback_variant_) ||
-      std::holds_alternative<UniquePtrSerializedMessageCallback>(callback_variant_) ||
-      std::holds_alternative<SharedConstPtrSerializedMessageCallback>(callback_variant_) ||
-      std::holds_alternative<ConstRefSharedConstPtrSerializedMessageCallback>(callback_variant_) ||
-      std::holds_alternative<SharedPtrSerializedMessageCallback>(callback_variant_) ||
-      std::holds_alternative<ConstRefSerializedMessageWithInfoCallback>(callback_variant_) ||
-      std::holds_alternative<UniquePtrSerializedMessageWithInfoCallback>(callback_variant_) ||
-      std::holds_alternative<SharedConstPtrSerializedMessageWithInfoCallback>(callback_variant_) ||
-      std::holds_alternative<ConstRefSharedConstPtrSerializedMessageWithInfoCallback>(
-      callback_variant_) ||
-      std::holds_alternative<SharedPtrSerializedMessageWithInfoCallback>(callback_variant_);
+    return callback_holder_ && callback_holder_->is_serialized_message_callback();
   }
 
   void
   register_callback_for_tracing()
   {
 #ifndef TRACETOOLS_DISABLED
-    std::visit(
-      [this](auto && callback) {
-        if (TRACETOOLS_TRACEPOINT_ENABLED(rclcpp_callback_register)) {
-          char * symbol = tracetools::get_symbol(callback);
-          TRACETOOLS_DO_TRACEPOINT(
-            rclcpp_callback_register,
-            static_cast<const void *>(this),
-            symbol);
-          std::free(symbol);
-        }
-      }, callback_variant_);
+    if (callback_holder_) {
+      callback_holder_->register_callback_for_tracing(this);
+    }
 #endif  // TRACETOOLS_DISABLED
   }
 
-  typename HelperT::variant_type &
-  get_variant()
-  {
-    return callback_variant_;
-  }
-
-  const typename HelperT::variant_type &
-  get_variant() const
-  {
-    return callback_variant_;
-  }
-
 private:
-  // TODO(wjwwood): switch to inheriting from std::variant (i.e. HelperT::variant_type) once
-  // inheriting from std::variant is realistic (maybe C++23?), see:
-  //   http://www.open-std.org/jtc1/sc22/wg21/docs/papers/2020/p2162r0.html
-  // For now, compose the variant into this class as a private attribute.
-  typename HelperT::variant_type callback_variant_;
+  /// Type-erased storage for the callback.
+  /**
+   * Only the signature that is actually set gets instantiated, rather than every
+   * supported signature for every message type.
+   */
+  struct CallbackHolderBase
+  {
+    virtual ~CallbackHolderBase() = default;
+
+    virtual std::unique_ptr<CallbackHolderBase>
+    clone() const = 0;
+
+    virtual void
+    dispatch_ros_message(
+      AnySubscriptionCallback & self,
+      std::shared_ptr<ROSMessageType> & message,
+      const rclcpp::MessageInfo & message_info) = 0;
+
+    virtual void
+    dispatch_serialized_message(
+      AnySubscriptionCallback & self,
+      std::shared_ptr<const rclcpp::SerializedMessage> & serialized_message,
+      const rclcpp::MessageInfo & message_info) = 0;
+
+    virtual void
+    dispatch_intra_process_shared(
+      AnySubscriptionCallback & self,
+      std::shared_ptr<const SubscribedType> & message,
+      const rclcpp::MessageInfo & message_info) = 0;
+
+    virtual void
+    dispatch_intra_process_unique(
+      AnySubscriptionCallback & self,
+      std::unique_ptr<SubscribedType, SubscribedTypeDeleter> & message,
+      const rclcpp::MessageInfo & message_info) = 0;
+
+    virtual bool
+    use_take_shared_method() const = 0;
+
+    virtual bool
+    is_serialized_message_callback() const = 0;
+
+    virtual void
+    register_callback_for_tracing(const void * handle) = 0;
+  };
+
+  template<typename T>
+  struct CallbackHolder final : public CallbackHolderBase
+  {
+    explicit CallbackHolder(T callback_in)
+    : callback(std::move(callback_in)) {}
+
+    std::unique_ptr<CallbackHolderBase>
+    clone() const override
+    {
+      return std::make_unique<CallbackHolder>(callback);
+    }
+
+    void
+    dispatch_ros_message(
+      AnySubscriptionCallback & self,
+      std::shared_ptr<ROSMessageType> & message,
+      const rclcpp::MessageInfo & message_info) override
+    {
+      self.dispatch_ros_message(callback, message, message_info);
+    }
+
+    void
+    dispatch_serialized_message(
+      AnySubscriptionCallback & self,
+      std::shared_ptr<const rclcpp::SerializedMessage> & serialized_message,
+      const rclcpp::MessageInfo & message_info) override
+    {
+      self.dispatch_serialized_message(callback, serialized_message, message_info);
+    }
+
+    void
+    dispatch_intra_process_shared(
+      AnySubscriptionCallback & self,
+      std::shared_ptr<const SubscribedType> & message,
+      const rclcpp::MessageInfo & message_info) override
+    {
+      self.dispatch_intra_process_shared(callback, message, message_info);
+    }
+
+    void
+    dispatch_intra_process_unique(
+      AnySubscriptionCallback & self,
+      std::unique_ptr<SubscribedType, SubscribedTypeDeleter> & message,
+      const rclcpp::MessageInfo & message_info) override
+    {
+      self.dispatch_intra_process_unique(callback, message, message_info);
+    }
+
+    bool
+    use_take_shared_method() const override
+    {
+      return detail::is_one_of_v<T,
+               SharedConstPtrCallback,
+               SharedConstPtrWithInfoCallback,
+               ConstRefSharedConstPtrCallback,
+               ConstRefSharedConstPtrWithInfoCallback,
+               ConstRefCallback,
+               ConstRefWithInfoCallback>;
+    }
+
+    bool
+    is_serialized_message_callback() const override
+    {
+      return detail::is_one_of_v<T,
+               ConstRefSerializedMessageCallback,
+               ConstRefSerializedMessageWithInfoCallback,
+               UniquePtrSerializedMessageCallback,
+               UniquePtrSerializedMessageWithInfoCallback,
+               SharedConstPtrSerializedMessageCallback,
+               SharedConstPtrSerializedMessageWithInfoCallback,
+               ConstRefSharedConstPtrSerializedMessageCallback,
+               ConstRefSharedConstPtrSerializedMessageWithInfoCallback,
+               SharedPtrSerializedMessageCallback,
+               SharedPtrSerializedMessageWithInfoCallback>;
+    }
+
+    void
+    register_callback_for_tracing([[maybe_unused]] const void * handle) override
+    {
+#ifndef TRACETOOLS_DISABLED
+      if (TRACETOOLS_TRACEPOINT_ENABLED(rclcpp_callback_register)) {
+        char * symbol = tracetools::get_symbol(callback);
+        TRACETOOLS_DO_TRACEPOINT(rclcpp_callback_register, handle, symbol);
+        std::free(symbol);
+      }
+#endif  // TRACETOOLS_DISABLED
+    }
+
+    T callback;
+  };
+
+  template<typename T>
+  void
+  dispatch_ros_message(
+    T & callback,
+    std::shared_ptr<ROSMessageType> & message,
+    const rclcpp::MessageInfo & message_info)
+  {
+    static constexpr bool is_ta = rclcpp::TypeAdapter<MessageT>::is_specialized::value;
+
+    // conditions for output is custom message
+    if constexpr (is_ta && std::is_same_v<T, ConstRefCallback>) {
+      // TODO(wjwwood): consider avoiding heap allocation for small messages
+      //   maybe something like:
+      // if constexpr (rosidl_generator_traits::has_fixed_size<T> && sizeof(T) < N) {
+      //   ... on stack
+      // }
+      auto local_message = convert_ros_message_to_custom_type_unique_ptr(*message);
+      callback(*local_message);
+    } else if constexpr (is_ta && std::is_same_v<T, ConstRefWithInfoCallback>) {  // NOLINT
+      auto local_message = convert_ros_message_to_custom_type_unique_ptr(*message);
+      callback(*local_message, message_info);
+    } else if constexpr (is_ta && std::is_same_v<T, UniquePtrCallback>) {
+      callback(convert_ros_message_to_custom_type_unique_ptr(*message));
+    } else if constexpr (is_ta && std::is_same_v<T, UniquePtrWithInfoCallback>) {
+      callback(convert_ros_message_to_custom_type_unique_ptr(*message), message_info);
+    } else if constexpr (  // NOLINT[readability/braces]
+      is_ta && (
+        std::is_same_v<T, SharedConstPtrCallback>||
+        std::is_same_v<T, ConstRefSharedConstPtrCallback>||
+        std::is_same_v<T, SharedPtrCallback>
+    ))
+    {
+      callback(convert_ros_message_to_custom_type_unique_ptr(*message));
+    } else if constexpr (  // NOLINT[readability/braces]
+      is_ta && (
+        std::is_same_v<T, SharedConstPtrWithInfoCallback>||
+        std::is_same_v<T, ConstRefSharedConstPtrWithInfoCallback>||
+        std::is_same_v<T, SharedPtrWithInfoCallback>
+    ))
+    {
+      callback(convert_ros_message_to_custom_type_unique_ptr(*message), message_info);
+    }
+    // conditions for output is ros message
+    else if constexpr (std::is_same_v<T, ConstRefROSMessageCallback>) {  // NOLINT
+      callback(*message);
+    } else if constexpr (std::is_same_v<T, ConstRefWithInfoROSMessageCallback>) {
+      callback(*message, message_info);
+    } else if constexpr (std::is_same_v<T, UniquePtrROSMessageCallback>) {
+      callback(create_ros_unique_ptr_from_ros_shared_ptr_message(message));
+    } else if constexpr (std::is_same_v<T, UniquePtrWithInfoROSMessageCallback>) {
+      callback(create_ros_unique_ptr_from_ros_shared_ptr_message(message), message_info);
+    } else if constexpr (  // NOLINT[readability/braces]
+      std::is_same_v<T, SharedConstPtrROSMessageCallback>||
+      std::is_same_v<T, ConstRefSharedConstPtrROSMessageCallback>||
+      std::is_same_v<T, SharedPtrROSMessageCallback>)
+    {
+      callback(message);
+    } else if constexpr (  // NOLINT[readability/braces]
+      std::is_same_v<T, SharedConstPtrWithInfoROSMessageCallback>||
+      std::is_same_v<T, ConstRefSharedConstPtrWithInfoROSMessageCallback>||
+      std::is_same_v<T, SharedPtrWithInfoROSMessageCallback>)
+    {
+      callback(message, message_info);
+    }
+    // condition to catch SerializedMessage types
+    else if constexpr (  // NOLINT[readability/braces]
+      std::is_same_v<T, ConstRefSerializedMessageCallback>||
+      std::is_same_v<T, ConstRefSerializedMessageWithInfoCallback>||
+      std::is_same_v<T, UniquePtrSerializedMessageCallback>||
+      std::is_same_v<T, UniquePtrSerializedMessageWithInfoCallback>||
+      std::is_same_v<T, SharedConstPtrSerializedMessageCallback>||
+      std::is_same_v<T, SharedConstPtrSerializedMessageWithInfoCallback>||
+      std::is_same_v<T, ConstRefSharedConstPtrSerializedMessageCallback>||
+      std::is_same_v<T, ConstRefSharedConstPtrSerializedMessageWithInfoCallback>||
+      std::is_same_v<T, SharedPtrSerializedMessageCallback>||
+      std::is_same_v<T, SharedPtrSerializedMessageWithInfoCallback>)
+    {
+      throw std::runtime_error(
+        "Cannot dispatch std::shared_ptr<ROSMessageType> message "
+        "to rclcpp::SerializedMessage");
+    }
+    // condition to catch unhandled callback types
+    else {  // NOLINT[readability/braces]
+      static_assert(detail::always_false_v<T>, "unhandled callback type");
+    }
+  }
+
+  template<typename T>
+  void
+  dispatch_serialized_message(
+    T & callback,
+    std::shared_ptr<const rclcpp::SerializedMessage> & serialized_message,
+    const rclcpp::MessageInfo & message_info)
+  {
+    // condition to catch SerializedMessage types
+    if constexpr (std::is_same_v<T, ConstRefSerializedMessageCallback>) {
+      callback(*serialized_message);
+    } else if constexpr (std::is_same_v<T, ConstRefSerializedMessageWithInfoCallback>) {
+      callback(*serialized_message, message_info);
+    } else if constexpr (std::is_same_v<T, UniquePtrSerializedMessageCallback>) {
+      callback(create_serialized_message_unique_ptr_from_shared_ptr(serialized_message));
+    } else if constexpr (std::is_same_v<T, UniquePtrSerializedMessageWithInfoCallback>) {
+      callback(
+        create_serialized_message_unique_ptr_from_shared_ptr(serialized_message),
+        message_info);
+    } else if constexpr (  // NOLINT[readability/braces]
+      std::is_same_v<T, SharedConstPtrSerializedMessageCallback>||
+      std::is_same_v<T, ConstRefSharedConstPtrSerializedMessageCallback>||
+      std::is_same_v<T, SharedPtrSerializedMessageCallback>)
+    {
+      callback(create_serialized_message_unique_ptr_from_shared_ptr(serialized_message));
+    } else if constexpr (  // NOLINT[readability/braces]
+      std::is_same_v<T, SharedConstPtrSerializedMessageWithInfoCallback>||
+      std::is_same_v<T, ConstRefSharedConstPtrSerializedMessageWithInfoCallback>||
+      std::is_same_v<T, SharedPtrSerializedMessageWithInfoCallback>)
+    {
+      callback(
+        create_serialized_message_unique_ptr_from_shared_ptr(serialized_message),
+        message_info);
+    }
+    // conditions for output anything else
+    else if constexpr (  // NOLINT[whitespace/newline]
+      std::is_same_v<T, ConstRefCallback>||
+      std::is_same_v<T, ConstRefROSMessageCallback>||
+      std::is_same_v<T, ConstRefWithInfoCallback>||
+      std::is_same_v<T, ConstRefWithInfoROSMessageCallback>||
+      std::is_same_v<T, UniquePtrCallback>||
+      std::is_same_v<T, UniquePtrROSMessageCallback>||
+      std::is_same_v<T, UniquePtrWithInfoCallback>||
+      std::is_same_v<T, UniquePtrWithInfoROSMessageCallback>||
+      std::is_same_v<T, SharedConstPtrCallback>||
+      std::is_same_v<T, SharedConstPtrROSMessageCallback>||
+      std::is_same_v<T, SharedConstPtrWithInfoCallback>||
+      std::is_same_v<T, SharedConstPtrWithInfoROSMessageCallback>||
+      std::is_same_v<T, ConstRefSharedConstPtrCallback>||
+      std::is_same_v<T, ConstRefSharedConstPtrROSMessageCallback>||
+      std::is_same_v<T, ConstRefSharedConstPtrWithInfoCallback>||
+      std::is_same_v<T, ConstRefSharedConstPtrWithInfoROSMessageCallback>||
+      std::is_same_v<T, SharedPtrCallback>||
+      std::is_same_v<T, SharedPtrROSMessageCallback>||
+      std::is_same_v<T, SharedPtrWithInfoCallback>||
+      std::is_same_v<T, SharedPtrWithInfoROSMessageCallback>)
+    {
+      throw std::runtime_error(
+        "cannot dispatch rclcpp::SerializedMessage to "
+        "non-rclcpp::SerializedMessage callbacks");
+    }
+    // condition to catch unhandled callback types
+    else {  // NOLINT[readability/braces]
+      static_assert(detail::always_false_v<T>, "unhandled callback type");
+    }
+  }
+
+  template<typename T>
+  void
+  dispatch_intra_process_shared(
+    T & callback,
+    std::shared_ptr<const SubscribedType> & message,
+    const rclcpp::MessageInfo & message_info)
+  {
+    static constexpr bool is_ta = rclcpp::TypeAdapter<MessageT>::is_specialized::value;
+
+    // conditions for custom type
+    if constexpr (is_ta && std::is_same_v<T, ConstRefCallback>) {
+      callback(*message);
+    } else if constexpr (is_ta && std::is_same_v<T, ConstRefWithInfoCallback>) {  // NOLINT
+      callback(*message, message_info);
+    } else if constexpr (  // NOLINT[readability/braces]
+      is_ta && (
+        std::is_same_v<T, UniquePtrCallback>||
+        std::is_same_v<T, SharedPtrCallback>
+    ))
+    {
+      callback(create_custom_unique_ptr_from_custom_shared_ptr_message(message));
+    } else if constexpr (  // NOLINT[readability/braces]
+      is_ta && (
+        std::is_same_v<T, UniquePtrWithInfoCallback>||
+        std::is_same_v<T, SharedPtrWithInfoCallback>
+    ))
+    {
+      callback(create_custom_unique_ptr_from_custom_shared_ptr_message(message), message_info);
+    } else if constexpr (  // NOLINT[readability/braces]
+      is_ta && (
+        std::is_same_v<T, SharedConstPtrCallback>||
+        std::is_same_v<T, ConstRefSharedConstPtrCallback>
+    ))
+    {
+      callback(message);
+    } else if constexpr (  // NOLINT[readability/braces]
+      is_ta && (
+        std::is_same_v<T, SharedConstPtrWithInfoCallback>||
+        std::is_same_v<T, ConstRefSharedConstPtrWithInfoCallback>
+    ))
+    {
+      callback(message, message_info);
+    }
+    // conditions for ros message type
+    else if constexpr (std::is_same_v<T, ConstRefROSMessageCallback>) {  // NOLINT[readability/braces]
+      if constexpr (is_ta) {
+        auto local = convert_custom_type_to_ros_message_unique_ptr(*message);
+        callback(*local);
+      } else {
+        callback(*message);
+      }
+    } else if constexpr (std::is_same_v<T, ConstRefWithInfoROSMessageCallback>) {  // NOLINT[readability/braces]
+      if constexpr (is_ta) {
+        auto local = convert_custom_type_to_ros_message_unique_ptr(*message);
+        callback(*local, message_info);
+      } else {
+        callback(*message, message_info);
+      }
+    } else if constexpr (  // NOLINT[readability/braces]
+      std::is_same_v<T, UniquePtrROSMessageCallback>||
+      std::is_same_v<T, SharedPtrROSMessageCallback>)
+    {
+      if constexpr (is_ta) {
+        callback(convert_custom_type_to_ros_message_unique_ptr(*message));
+      } else {
+        callback(create_ros_unique_ptr_from_ros_shared_ptr_message(message));
+      }
+    } else if constexpr (  // NOLINT[readability/braces]
+      std::is_same_v<T, UniquePtrWithInfoROSMessageCallback>||
+      std::is_same_v<T, SharedPtrWithInfoROSMessageCallback>)
+    {
+      if constexpr (is_ta) {
+        callback(convert_custom_type_to_ros_message_unique_ptr(*message), message_info);
+      } else {
+        callback(create_ros_unique_ptr_from_ros_shared_ptr_message(message), message_info);
+      }
+    } else if constexpr (  // NOLINT[readability/braces]
+      std::is_same_v<T, SharedConstPtrROSMessageCallback>||
+      std::is_same_v<T, ConstRefSharedConstPtrROSMessageCallback>)
+    {
+      if constexpr (is_ta) {
+        callback(convert_custom_type_to_ros_message_unique_ptr(*message));
+      } else {
+        callback(message);
+      }
+    } else if constexpr (  // NOLINT[readability/braces]
+      std::is_same_v<T, SharedConstPtrWithInfoROSMessageCallback>||
+      std::is_same_v<T, ConstRefSharedConstPtrWithInfoROSMessageCallback>)
+    {
+      if constexpr (is_ta) {
+        callback(convert_custom_type_to_ros_message_unique_ptr(*message), message_info);
+      } else {
+        callback(message, message_info);
+      }
+    }
+    // condition to catch SerializedMessage types
+    else if constexpr (  // NOLINT[readability/braces]
+      std::is_same_v<T, ConstRefSerializedMessageCallback>||
+      std::is_same_v<T, ConstRefSerializedMessageWithInfoCallback>||
+      std::is_same_v<T, UniquePtrSerializedMessageCallback>||
+      std::is_same_v<T, UniquePtrSerializedMessageWithInfoCallback>||
+      std::is_same_v<T, SharedConstPtrSerializedMessageCallback>||
+      std::is_same_v<T, SharedConstPtrSerializedMessageWithInfoCallback>||
+      std::is_same_v<T, ConstRefSharedConstPtrSerializedMessageCallback>||
+      std::is_same_v<T, ConstRefSharedConstPtrSerializedMessageWithInfoCallback>||
+      std::is_same_v<T, SharedPtrSerializedMessageCallback>||
+      std::is_same_v<T, SharedPtrSerializedMessageWithInfoCallback>)
+    {
+      throw std::runtime_error(
+        "Cannot dispatch std::shared_ptr<const ROSMessageType> message "
+        "to rclcpp::SerializedMessage");
+    }
+    // condition to catch unhandled callback types
+    else {  // NOLINT[readability/braces]
+      static_assert(detail::always_false_v<T>, "unhandled callback type");
+    }
+  }
+
+  template<typename T>
+  void
+  dispatch_intra_process_unique(
+    T & callback,
+    std::unique_ptr<SubscribedType, SubscribedTypeDeleter> & message,
+    const rclcpp::MessageInfo & message_info)
+  {
+    static constexpr bool is_ta = rclcpp::TypeAdapter<MessageT>::is_specialized::value;
+
+    // conditions for custom type
+    if constexpr (is_ta && std::is_same_v<T, ConstRefCallback>) {
+      callback(*message);
+    } else if constexpr (is_ta && std::is_same_v<T, ConstRefWithInfoCallback>) {  // NOLINT
+      callback(*message, message_info);
+    } else if constexpr (  // NOLINT[readability/braces]
+      is_ta && (
+        std::is_same_v<T, UniquePtrCallback>||
+        std::is_same_v<T, SharedPtrCallback>))
+    {
+      callback(std::move(message));
+    } else if constexpr (  // NOLINT[readability/braces]
+      is_ta && (
+        std::is_same_v<T, UniquePtrWithInfoCallback>||
+        std::is_same_v<T, SharedPtrWithInfoCallback>
+    ))
+    {
+      callback(std::move(message), message_info);
+    } else if constexpr (  // NOLINT[readability/braces]
+      is_ta && (
+        std::is_same_v<T, SharedConstPtrCallback>||
+        std::is_same_v<T, ConstRefSharedConstPtrCallback>
+    ))
+    {
+      callback(std::move(message));
+    } else if constexpr (  // NOLINT[readability/braces]
+      is_ta && (
+        std::is_same_v<T, SharedConstPtrWithInfoCallback>||
+        std::is_same_v<T, ConstRefSharedConstPtrWithInfoCallback>
+    ))
+    {
+      callback(std::move(message), message_info);
+    }
+    // conditions for ros message type
+    else if constexpr (std::is_same_v<T, ConstRefROSMessageCallback>) {  // NOLINT[readability/braces]
+      if constexpr (is_ta) {
+        auto local = convert_custom_type_to_ros_message_unique_ptr(*message);
+        callback(*local);
+      } else {
+        callback(*message);
+      }
+    } else if constexpr (std::is_same_v<T, ConstRefWithInfoROSMessageCallback>) {  // NOLINT[readability/braces]
+      if constexpr (is_ta) {
+        auto local = convert_custom_type_to_ros_message_unique_ptr(*message);
+        callback(*local, message_info);
+      } else {
+        callback(*message, message_info);
+      }
+    } else if constexpr (  // NOLINT[readability/braces]
+      std::is_same_v<T, UniquePtrROSMessageCallback>||
+      std::is_same_v<T, SharedPtrROSMessageCallback>)
+    {
+      if constexpr (is_ta) {
+        callback(convert_custom_type_to_ros_message_unique_ptr(*message));
+      } else {
+        callback(std::move(message));
+      }
+    } else if constexpr (  // NOLINT[readability/braces]
+      std::is_same_v<T, UniquePtrWithInfoROSMessageCallback>||
+      std::is_same_v<T, SharedPtrWithInfoROSMessageCallback>)
+    {
+      if constexpr (is_ta) {
+        callback(convert_custom_type_to_ros_message_unique_ptr(*message), message_info);
+      } else {
+        callback(std::move(message), message_info);
+      }
+    } else if constexpr (  // NOLINT[readability/braces]
+      std::is_same_v<T, SharedConstPtrROSMessageCallback>||
+      std::is_same_v<T, ConstRefSharedConstPtrROSMessageCallback>)
+    {
+      if constexpr (is_ta) {
+        callback(convert_custom_type_to_ros_message_unique_ptr(*message));
+      } else {
+        callback(std::move(message));
+      }
+    } else if constexpr (  // NOLINT[readability/braces]
+      std::is_same_v<T, SharedConstPtrWithInfoROSMessageCallback>||
+      std::is_same_v<T, ConstRefSharedConstPtrWithInfoROSMessageCallback>)
+    {
+      if constexpr (is_ta) {
+        callback(convert_custom_type_to_ros_message_unique_ptr(*message), message_info);
+      } else {
+        callback(std::move(message), message_info);
+      }
+    }
+    // condition to catch SerializedMessage types
+    else if constexpr (  // NOLINT[readability/braces]
+      std::is_same_v<T, ConstRefSerializedMessageCallback>||
+      std::is_same_v<T, ConstRefSerializedMessageWithInfoCallback>||
+      std::is_same_v<T, UniquePtrSerializedMessageCallback>||
+      std::is_same_v<T, UniquePtrSerializedMessageWithInfoCallback>||
+      std::is_same_v<T, SharedConstPtrSerializedMessageCallback>||
+      std::is_same_v<T, SharedConstPtrSerializedMessageWithInfoCallback>||
+      std::is_same_v<T, ConstRefSharedConstPtrSerializedMessageCallback>||
+      std::is_same_v<T, ConstRefSharedConstPtrSerializedMessageWithInfoCallback>||
+      std::is_same_v<T, SharedPtrSerializedMessageCallback>||
+      std::is_same_v<T, SharedPtrSerializedMessageWithInfoCallback>)
+    {
+      throw std::runtime_error(
+        "Cannot dispatch std::unique_ptr<ROSMessageType, ROSMessageTypeDeleter> message "
+        "to rclcpp::SerializedMessage");
+    }
+    // condition to catch unhandled callback types
+    else {  // NOLINT[readability/braces]
+      static_assert(detail::always_false_v<T>, "unhandled callback type");
+    }
+  }
+
+  std::unique_ptr<CallbackHolderBase> callback_holder_;
   std::recursive_mutex callback_mutex_;
   std::atomic_bool callback_disabled_{false};
 
