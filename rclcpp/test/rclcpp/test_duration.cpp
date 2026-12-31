@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -198,6 +199,24 @@ TEST_F(TestDuration, from_seconds) {
   EXPECT_EQ(
     rclcpp::Duration::from_nanoseconds(-ONE_AND_HALF_SEC_IN_NS),
     rclcpp::Duration::from_seconds(-1.5));
+}
+
+TEST_F(TestDuration, from_seconds_limits) {
+  constexpr auto min_ns = std::numeric_limits<int64_t>::min();
+  constexpr double limit = -static_cast<double>(min_ns) / ONE_SEC_IN_NS;
+  const double below_limit = std::nextafter(limit, 0.0);
+  const double infinity = std::numeric_limits<double>::infinity();
+
+  EXPECT_EQ(min_ns, rclcpp::Duration::from_seconds(-limit).nanoseconds());
+  EXPECT_EQ(below_limit, rclcpp::Duration::from_seconds(below_limit).seconds());
+  EXPECT_THROW(rclcpp::Duration::from_seconds(limit), std::overflow_error);
+  EXPECT_THROW(
+    rclcpp::Duration::from_seconds(std::nextafter(-limit, -infinity)), std::underflow_error);
+  EXPECT_THROW(rclcpp::Duration::from_seconds(1e10), std::overflow_error);
+  EXPECT_THROW(rclcpp::Duration::from_seconds(infinity), std::runtime_error);
+  EXPECT_THROW(rclcpp::Duration::from_seconds(-infinity), std::runtime_error);
+  EXPECT_THROW(
+    rclcpp::Duration::from_seconds(std::numeric_limits<double>::quiet_NaN()), std::runtime_error);
 }
 
 TEST_F(TestDuration, from_rmw_time) {

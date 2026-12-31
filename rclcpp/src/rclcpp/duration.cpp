@@ -317,9 +317,19 @@ Duration::from_rmw_time(rmw_time_t duration)
 Duration
 Duration::from_seconds(double seconds)
 {
-  Duration ret;
-  ret.rcl_duration_.nanoseconds = static_cast<int64_t>(RCL_S_TO_NS(seconds));
-  return ret;
+  if (!std::isfinite(seconds)) {
+    throw std::runtime_error("non-finite seconds in rclcpp::Duration");
+  }
+  const double nanoseconds = RCL_S_TO_NS(seconds);
+  // INT64_MAX rounds to 2^63 as a double. Use the exact, exclusive upper bound instead.
+  constexpr double min_ns = static_cast<double>(std::numeric_limits<int64_t>::min());
+  if (nanoseconds >= -min_ns) {
+    throw std::overflow_error("duration conversion leads to int64_t overflow");
+  }
+  if (nanoseconds < min_ns) {
+    throw std::underflow_error("duration conversion leads to int64_t underflow");
+  }
+  return Duration::from_nanoseconds(static_cast<int64_t>(nanoseconds));
 }
 
 Duration
