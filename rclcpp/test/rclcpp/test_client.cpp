@@ -105,6 +105,21 @@ TEST_F(TestClient, construction_and_destruction) {
   }
 }
 
+// EventsCBGExecutor caches clients by object address.
+// Preserve the allocation while an expired weak_ptr exists
+// to prevent a replacement client from reusing that address.
+TEST_F(TestClient, address_is_not_reused_while_weak_ptr_exists) {
+  auto client = node->create_client<test_msgs::srv::Empty>("service");
+  const std::weak_ptr<rclcpp::ClientBase> weak_client = client;
+  const rclcpp::ClientBase * address = client.get();
+
+  client.reset();
+  ASSERT_TRUE(weak_client.expired());
+  client = node->create_client<test_msgs::srv::Empty>("service");
+
+  EXPECT_NE(address, client.get());
+}
+
 TEST_F(TestClient, construction_with_free_function) {
   {
     auto client = rclcpp::create_client<rcl_interfaces::srv::ListParameters>(
