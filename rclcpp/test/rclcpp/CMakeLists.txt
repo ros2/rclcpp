@@ -155,6 +155,26 @@ if(TARGET test_node)
   target_link_libraries(test_node ${PROJECT_NAME} mimick rcpputils::rcpputils rmw::rmw ${test_msgs_TARGETS})
 endif()
 
+ament_add_gtest(test_node_declare_parameters test_node_declare_parameters.cpp)
+if(TARGET test_node_declare_parameters)
+  target_link_libraries(test_node_declare_parameters ${PROJECT_NAME} rcpputils::rcpputils)
+endif()
+
+ament_add_gtest(test_node_endpoint_info test_node_endpoint_info.cpp)
+if(TARGET test_node_endpoint_info)
+  target_link_libraries(test_node_endpoint_info ${PROJECT_NAME} rcpputils::rcpputils rmw::rmw ${test_msgs_TARGETS})
+endif()
+
+ament_add_gtest(test_node_get_parameters test_node_get_parameters.cpp)
+if(TARGET test_node_get_parameters)
+  target_link_libraries(test_node_get_parameters ${PROJECT_NAME} rcpputils::rcpputils)
+endif()
+
+ament_add_gtest(test_node_set_parameters test_node_set_parameters.cpp)
+if(TARGET test_node_set_parameters)
+  target_link_libraries(test_node_set_parameters ${PROJECT_NAME} rcpputils::rcpputils)
+endif()
+
 ament_add_gtest(test_node_interfaces__get_node_interfaces
   node_interfaces/test_get_node_interfaces.cpp)
 if(TARGET test_node_interfaces__get_node_interfaces)
@@ -467,14 +487,35 @@ endif()
 ament_add_gtest(
   test_executors
   executors/test_executors.cpp
+  APPEND_LIBRARY_DIRS "${append_library_dirs}"
+  TIMEOUT 180)
+if(TARGET test_executors)
+  target_link_libraries(test_executors ${PROJECT_NAME} rcl::rcl ${test_msgs_TARGETS})
+endif()
+
+ament_add_gtest(
+  test_executors_entities
+  executors/test_executors_entities.cpp
+  APPEND_LIBRARY_DIRS "${append_library_dirs}"
+  TIMEOUT 180)
+if(TARGET test_executors_entities)
+  target_link_libraries(test_executors_entities ${PROJECT_NAME} ${test_msgs_TARGETS})
+endif()
+
+ament_add_gtest(
+  test_executors_spin
+  executors/test_executors_spin.cpp
   executors/test_waitable.cpp
   APPEND_LIBRARY_DIRS "${append_library_dirs}"
   TIMEOUT 180)
-if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND MSVC)
-  target_compile_options(test_executors PRIVATE "/bigobj")
+if(TARGET test_executors_spin)
+  target_link_libraries(test_executors_spin ${PROJECT_NAME} ${test_msgs_TARGETS})
 endif()
-if(TARGET test_executors)
-  target_link_libraries(test_executors ${PROJECT_NAME} rcl::rcl ${test_msgs_TARGETS})
+
+if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND MSVC)
+  foreach(target test_executors test_executors_entities test_executors_spin)
+    target_compile_options(${target} PRIVATE "/bigobj")
+  endforeach()
 endif()
 
 ament_add_gtest(
