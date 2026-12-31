@@ -17,6 +17,8 @@
 
 #include <memory>
 #include <stdexcept>
+#include <type_traits>
+#include <utility>
 
 namespace rclcpp
 {
@@ -98,6 +100,27 @@ using Deleter = typename std::conditional<
   std::default_delete<T>,
   AllocatorDeleter<Alloc>
   >::type;
+
+template<typename T, typename Alloc, typename DeleterT, typename ... Args>
+std::unique_ptr<T, DeleterT>
+allocate_unique_with_deleter(Alloc & allocator, DeleterT deleter, Args && ... args)
+{
+  if constexpr (std::is_same_v<DeleterT, std::default_delete<T>>) {
+    (void)allocator;
+    return std::unique_ptr<T, DeleterT>(
+      new T(std::forward<Args>(args)...), std::move(deleter));
+  } else {
+    using AllocTraits = std::allocator_traits<Alloc>;
+    auto ptr = AllocTraits::allocate(allocator, 1);
+    try {
+      AllocTraits::construct(allocator, ptr, std::forward<Args>(args)...);
+    } catch (...) {
+      AllocTraits::deallocate(allocator, ptr, 1);
+      throw;
+    }
+    return std::unique_ptr<T, DeleterT>(ptr, std::move(deleter));
+  }
+}
 }  // namespace allocator
 }  // namespace rclcpp
 

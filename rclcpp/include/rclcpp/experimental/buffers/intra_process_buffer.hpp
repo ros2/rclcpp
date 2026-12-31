@@ -188,15 +188,9 @@ private:
     // This should not happen: here a copy is unconditionally made, while the intra-process manager
     // can decide whether a copy is needed depending on the number and the type of buffers
 
-    MessageUniquePtr unique_msg;
     MessageDeleter * deleter = std::get_deleter<MessageDeleter, const MessageT>(shared_msg);
-    auto ptr = MessageAllocTraits::allocate(*message_allocator_.get(), 1);
-    MessageAllocTraits::construct(*message_allocator_.get(), ptr, *shared_msg);
-    if (deleter) {
-      unique_msg = MessageUniquePtr(ptr, *deleter);
-    } else {
-      unique_msg = MessageUniquePtr(ptr);
-    }
+    MessageUniquePtr unique_msg = allocator::allocate_unique_with_deleter<MessageT>(
+      *message_allocator_, deleter ? *deleter : MessageDeleter(), *shared_msg);
 
     buffer_->enqueue(std::move(unique_msg));
   }
@@ -234,17 +228,9 @@ private:
   {
     MessageSharedPtr buffer_msg = buffer_->dequeue();
 
-    MessageUniquePtr unique_msg;
     MessageDeleter * deleter = std::get_deleter<MessageDeleter, const MessageT>(buffer_msg);
-    auto ptr = MessageAllocTraits::allocate(*message_allocator_.get(), 1);
-    MessageAllocTraits::construct(*message_allocator_.get(), ptr, *buffer_msg);
-    if (deleter) {
-      unique_msg = MessageUniquePtr(ptr, *deleter);
-    } else {
-      unique_msg = MessageUniquePtr(ptr);
-    }
-
-    return unique_msg;
+    return allocator::allocate_unique_with_deleter<MessageT>(
+      *message_allocator_, deleter ? *deleter : MessageDeleter(), *buffer_msg);
   }
 
   // MessageUniquePtr to MessageUniquePtr
@@ -298,16 +284,10 @@ private:
     auto shared_ptr_vec = buffer_->get_all_data();
     result.reserve(shared_ptr_vec.size());
     for (MessageSharedPtr shared_msg : shared_ptr_vec) {
-      MessageUniquePtr unique_msg;
       MessageDeleter * deleter = std::get_deleter<MessageDeleter, const MessageT>(shared_msg);
-      auto ptr = MessageAllocTraits::allocate(*message_allocator_.get(), 1);
-      MessageAllocTraits::construct(*message_allocator_.get(), ptr, *shared_msg);
-      if (deleter) {
-        unique_msg = MessageUniquePtr(ptr, *deleter);
-      } else {
-        unique_msg = MessageUniquePtr(ptr);
-      }
-      result.push_back(std::move(unique_msg));
+      result.push_back(
+        allocator::allocate_unique_with_deleter<MessageT>(
+          *message_allocator_, deleter ? *deleter : MessageDeleter(), *shared_msg));
     }
     return result;
   }
