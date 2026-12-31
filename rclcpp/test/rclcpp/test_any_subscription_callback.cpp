@@ -18,7 +18,9 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <type_traits>
 #include <utility>
+#include <variant>
 
 #include "rclcpp/any_subscription_callback.hpp"
 #include "rclcpp/detail/subscription_callback_type_helper.hpp"
@@ -239,6 +241,127 @@ TEST_F(TestAnySubscriptionCallback, unset_dispatch_throw) {
   EXPECT_THROW(
     any_subscription_callback_.dispatch_intra_process(get_unique_ptr_msg(), message_info_),
     std::runtime_error);
+}
+
+TEST_F(TestAnySubscriptionCallback, unset_queries) {
+  EXPECT_FALSE(any_subscription_callback_.use_take_shared_method());
+  EXPECT_FALSE(any_subscription_callback_.is_serialized_message_callback());
+}
+
+// An empty std::function is the same as no callback, whichever signature it has.
+template<typename SignatureT>
+void
+expect_empty_function_is_unset()
+{
+  using test_msgs::msg::Empty;
+  rclcpp::MessageInfo message_info;
+  rclcpp::AnySubscriptionCallback<Empty> asc;
+  // Replace a callback, so that this also covers clearing one which was set before.
+  asc.set([](const Empty &) {});
+  asc.set(std::function<SignatureT>());
+
+  EXPECT_FALSE(asc.use_take_shared_method());
+  EXPECT_FALSE(asc.is_serialized_message_callback());
+  EXPECT_THROW(asc.dispatch(std::make_shared<Empty>(), message_info), std::runtime_error);
+  EXPECT_THROW(
+    asc.dispatch(std::make_shared<rclcpp::SerializedMessage>(), message_info),
+    std::runtime_error);
+  EXPECT_THROW(
+    asc.dispatch_intra_process(std::make_shared<const Empty>(), message_info),
+    std::runtime_error);
+  EXPECT_THROW(
+    asc.dispatch_intra_process(std::make_unique<Empty>(), message_info),
+    std::runtime_error);
+}
+
+TEST_F(TestAnySubscriptionCallback, empty_function_is_unset) {
+  using test_msgs::msg::Empty;
+  using rclcpp::MessageInfo;
+  using rclcpp::SerializedMessage;
+  expect_empty_function_is_unset<void(const Empty &)>();
+  expect_empty_function_is_unset<void(const Empty &, const MessageInfo &)>();
+  expect_empty_function_is_unset<void(std::unique_ptr<Empty>)>();
+  expect_empty_function_is_unset<void(std::shared_ptr<const Empty>)>();
+  expect_empty_function_is_unset<void(const std::shared_ptr<const Empty> &)>();
+  expect_empty_function_is_unset<void(const SerializedMessage &)>();
+  expect_empty_function_is_unset<void(std::shared_ptr<const SerializedMessage>)>();
+}
+
+TEST_F(TestAnySubscriptionCallback, copy_is_independent) {
+  int first_count = 0;
+  int second_count = 0;
+  any_subscription_callback_.set(
+    [&first_count](const test_msgs::msg::Empty &) {++first_count;});
+
+  rclcpp::AnySubscriptionCallback<test_msgs::msg::Empty> copy(any_subscription_callback_);
+  any_subscription_callback_.set(
+    [&second_count](std::unique_ptr<test_msgs::msg::Empty>) {++second_count;});
+
+  EXPECT_TRUE(copy.use_take_shared_method());
+  EXPECT_FALSE(any_subscription_callback_.use_take_shared_method());
+  copy.dispatch(msg_shared_ptr_, message_info_);
+  EXPECT_EQ(1, first_count);
+  EXPECT_EQ(0, second_count);
+  any_subscription_callback_.dispatch(msg_shared_ptr_, message_info_);
+  EXPECT_EQ(1, first_count);
+  EXPECT_EQ(1, second_count);
+}
+
+// Check that SelectSignature finds the alternative which assigning to the variant would select.
+template<typename MessageT, typename ... ArgsT>
+void
+expect_same_selection_as_variant()
+{
+  using VariantT = typename rclcpp::detail::AnySubscriptionCallbackHelper<
+    MessageT, std::allocator<void>>::variant_type;
+  using FunctionT = std::function<void(ArgsT...)>;
+  using SelectedT = typename rclcpp::detail::SelectSignature<FunctionT, VariantT>::type;
+
+  static_assert(std::is_assignable_v<VariantT &, FunctionT> == !std::is_void_v<SelectedT>);
+  if constexpr (!std::is_void_v<SelectedT>) {
+    VariantT variant;
+    variant = FunctionT([](ArgsT ...) {});
+    EXPECT_TRUE(std::holds_alternative<SelectedT>(variant)) << "index " << variant.index();
+  }
+}
+
+template<typename MessageT, typename ArgT>
+void
+expect_same_selection_with_and_without_info()
+{
+  expect_same_selection_as_variant<MessageT, ArgT>();
+  expect_same_selection_as_variant<MessageT, ArgT, const rclcpp::MessageInfo &>();
+  expect_same_selection_as_variant<MessageT, ArgT, rclcpp::MessageInfo>();
+}
+
+template<typename MessageT, typename ArgMessageT>
+void
+expect_same_selection_for_message()
+{
+  expect_same_selection_with_and_without_info<MessageT, ArgMessageT>();
+  expect_same_selection_with_and_without_info<MessageT, ArgMessageT &>();
+  expect_same_selection_with_and_without_info<MessageT, const ArgMessageT &>();
+  expect_same_selection_with_and_without_info<MessageT, std::unique_ptr<ArgMessageT>>();
+  expect_same_selection_with_and_without_info<MessageT, std::shared_ptr<ArgMessageT>>();
+  expect_same_selection_with_and_without_info<MessageT, std::shared_ptr<const ArgMessageT>>();
+  expect_same_selection_with_and_without_info<MessageT, const std::shared_ptr<ArgMessageT> &>();
+  expect_same_selection_with_and_without_info<
+    MessageT, const std::shared_ptr<const ArgMessageT> &>();
+}
+
+template<typename MessageT>
+void
+expect_same_selection_for_all_messages()
+{
+  expect_same_selection_for_message<MessageT, test_msgs::msg::Empty>();
+  expect_same_selection_for_message<MessageT, MyEmpty>();
+  expect_same_selection_for_message<MessageT, rclcpp::SerializedMessage>();
+}
+
+TEST(TestSelectSignature, same_as_variant_assignment) {
+  expect_same_selection_for_all_messages<test_msgs::msg::Empty>();
+  expect_same_selection_for_all_messages<MyTA>();
+  expect_same_selection_for_all_messages<rclcpp::SerializedMessage>();
 }
 
 //
