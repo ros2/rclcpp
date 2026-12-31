@@ -17,6 +17,7 @@
 
 #include "rclcpp/macros.hpp"
 #include "rclcpp/node_interfaces/detail/node_interfaces_helpers.hpp"
+#include "rclcpp/node_interfaces/node_clock_interface.hpp"
 #include "rclcpp/visibility_control.hpp"
 
 namespace rclcpp
@@ -29,6 +30,18 @@ class NodeTimeSourceInterface
 {
 public:
   RCLCPP_SMART_PTR_ALIASES_ONLY(NodeTimeSourceInterface)
+
+  /// Attach the clock of a node to this time source.
+  RCLCPP_PUBLIC
+  virtual
+  void
+  attach_clock(rclcpp::node_interfaces::NodeClockInterface::SharedPtr node_clock) = 0;
+
+  /// Detach a clock attached with attach_clock().
+  RCLCPP_PUBLIC
+  virtual
+  void
+  detach_clock(rclcpp::node_interfaces::NodeClockInterface::SharedPtr node_clock) = 0;
 
   RCLCPP_PUBLIC
   virtual
