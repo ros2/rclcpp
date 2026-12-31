@@ -44,6 +44,7 @@
   <test_depend>test_msgs</test_depend>
 
   <export>
+    <rosdoc2>rosdoc2.yaml</rosdoc2>
     <build_type>ament_cmake</build_type>
   </export>
 </package>

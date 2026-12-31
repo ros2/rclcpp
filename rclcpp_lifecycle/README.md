@@ -7,4 +7,4 @@ For more information about LifeCycle in ROS 2, see the [design document](http://
 
 ## Quality Declaration
 
-This package claims to be in the **Quality Level 1** category, see the [Quality Declaration](QUALITY_DECLARATION.md) for more details.
+This package claims to be in the **Quality Level 1** category, see the [Quality Declaration](https://github.com/ros2/rclcpp/blob/rolling/rclcpp_lifecycle/QUALITY_DECLARATION.md) for more details.
