@@ -115,6 +115,29 @@ TEST_F(TestCallbackGroup, collect_all_ptrs_destroys_last_owner_of_waitable)
 }
 
 /*
+ * Same as above, but for the functions that search for an entity, which also hold a temporary
+ * shared_ptr to every entity that does not match.
+ */
+TEST_F(TestCallbackGroup, find_waitable_ptrs_if_destroys_last_owner_of_waitable)
+{
+  auto node = std::make_shared<rclcpp::Node>("node", "ns");
+  auto group = node->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+  bool deleted = false;
+  auto waitable = create_waitable(node, group, deleted);
+
+  auto found = group->find_waitable_ptrs_if(
+    [&](const rclcpp::Waitable::SharedPtr & ptr) {
+      EXPECT_EQ(waitable, ptr);
+      waitable.reset();
+      EXPECT_FALSE(deleted);
+      return false;
+    });
+
+  EXPECT_EQ(nullptr, found);
+  EXPECT_TRUE(deleted);
+}
+
+/*
  * Same as above, but through EventsCBGExecutor::remove_node(), as done on shutdown. For a
  * waitable in a group other than the default one, remove_waitable() also locks the mutex that
  * NodeBase::for_each_callback_group() holds.
