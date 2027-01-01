@@ -14,6 +14,7 @@
 #include <gtest/gtest.h>
 
 #include <atomic>
+#include <chrono>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -310,4 +311,16 @@ TEST(TestContext, check_context_destroyed) {
   }
 
   ASSERT_EQ(ctx.use_count(), 1u);
+}
+
+// A sleep that starts after the shutdown must not block for the full duration.
+TEST(TestContext, sleep_for_after_shutdown) {
+  auto context = std::make_shared<rclcpp::Context>();
+  context->init(0, nullptr);
+  EXPECT_TRUE(context->sleep_for(std::chrono::milliseconds(1)));
+  context->shutdown("before the sleep");
+
+  const auto start = std::chrono::steady_clock::now();
+  EXPECT_FALSE(context->sleep_for(std::chrono::seconds(5)));
+  EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(2));
 }

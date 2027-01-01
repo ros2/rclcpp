@@ -538,15 +538,17 @@ bool
 Context::sleep_for(const std::chrono::nanoseconds & nanoseconds)
 {
   std::chrono::nanoseconds time_left = nanoseconds;
-  do {
-    {
-      std::unique_lock<std::mutex> lock(interrupt_mutex_);
+  // A never initialized context still sleeps the full time
+  const auto is_shut_down = [this]() {return rcl_context_ && !this->is_valid();};
+  {
+    std::unique_lock<std::mutex> lock(interrupt_mutex_);
+    while (time_left > std::chrono::nanoseconds::zero() && !is_shut_down()) {
       auto start = std::chrono::steady_clock::now();
       // this will release the lock while waiting
       interrupt_condition_variable_.wait_for(lock, time_left);
       time_left -= std::chrono::steady_clock::now() - start;
     }
-  } while (time_left > std::chrono::nanoseconds::zero() && this->is_valid());
+  }
   // Return true if the timeout elapsed successfully, otherwise false.
   return this->is_valid();
 }
@@ -554,6 +556,10 @@ Context::sleep_for(const std::chrono::nanoseconds & nanoseconds)
 void
 Context::interrupt_all_sleep_for()
 {
+  {
+    // Don't notify between the check and the wait in sleep_for()
+    std::lock_guard<std::mutex> lock(interrupt_mutex_);
+  }
   interrupt_condition_variable_.notify_all();
 }
 
