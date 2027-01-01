@@ -15,6 +15,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <future>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -323,4 +324,36 @@ TEST(TestContext, sleep_for_after_shutdown) {
   const auto start = std::chrono::steady_clock::now();
   EXPECT_FALSE(context->sleep_for(std::chrono::seconds(5)));
   EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(2));
+}
+
+// A shutdown must wake up a thread that is already sleeping.
+TEST(TestContext, sleep_for_interrupted_by_shutdown) {
+  auto context = std::make_shared<rclcpp::Context>();
+  context->init(0, nullptr);
+
+  std::promise<void> about_to_sleep;
+  bool sleep_result = true;
+  const auto start = std::chrono::steady_clock::now();
+  std::thread sleeper([&]() {
+      about_to_sleep.set_value();
+      sleep_result = context->sleep_for(std::chrono::seconds(5));
+    });
+  about_to_sleep.get_future().wait();
+  // Give the thread time to enter the wait
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  context->shutdown("during the sleep");
+  sleeper.join();
+
+  EXPECT_FALSE(sleep_result);
+  EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(2));
+}
+
+// A context that was never initialized is not shut down, so the sleep takes the full time.
+TEST(TestContext, sleep_for_never_initialized) {
+  auto context = std::make_shared<rclcpp::Context>();
+  constexpr auto duration = std::chrono::milliseconds(100);
+
+  const auto start = std::chrono::steady_clock::now();
+  EXPECT_FALSE(context->sleep_for(duration));
+  EXPECT_GE(std::chrono::steady_clock::now() - start, duration);
 }
