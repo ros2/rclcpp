@@ -646,7 +646,10 @@ TEST_F(TestNode, LastInFirstCallForParameterEventCallbacks)
 TEST_F(TestNode, ConfigureNodesFilterAndCheckAddParameterEventCallback)
 {
   std::string rmw_implementation_str = std::string(rmw_get_implementation_identifier());
-  if (rmw_implementation_str != "rmw_fastrtps_cpp" && rmw_implementation_str != "rmw_connextdds") {
+  if (rmw_implementation_str != "rmw_fastrtps_cpp" &&
+    rmw_implementation_str != "rmw_fastdds_cpp" &&
+    rmw_implementation_str != "rmw_connextdds")
+  {
     GTEST_SKIP() << "Content filter is now only supported in FastDDS and ConnextDDS.";
   }
 
@@ -769,7 +772,10 @@ TEST_F(TestNode, ConfigureNodesFilterAndCheckAddParameterEventCallback)
 TEST_F(TestNode, ConfigureNodesFilterAndCheckAddParameterCallback)
 {
   std::string rmw_implementation_str = std::string(rmw_get_implementation_identifier());
-  if (rmw_implementation_str != "rmw_fastrtps_cpp" && rmw_implementation_str != "rmw_connextdds") {
+  if (rmw_implementation_str != "rmw_fastrtps_cpp" &&
+    rmw_implementation_str != "rmw_fastdds_cpp" &&
+    rmw_implementation_str != "rmw_connextdds")
+  {
     GTEST_SKIP() << "Content filter is now only supported in FastDDS and ConnextDDS.";
   }
 
