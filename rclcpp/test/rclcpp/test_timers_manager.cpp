@@ -18,10 +18,14 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <memory>
+#include <mutex>
 #include <utility>
 #include <vector>
 
+#include "rcl/time.h"
+#include "rclcpp/clock.hpp"
 #include "rclcpp/contexts/default_context.hpp"
 #include "rclcpp/experimental/timers_manager.hpp"
 #include "rclcpp/utilities.hpp"
@@ -492,4 +496,146 @@ TEST_F(TestTimersManager, reset_timers_below_cancelled_timers_run)
   for (size_t i = 0; i < num_timers; ++i) {
     EXPECT_LT(1u, reset_timers_runs[i]) << "reset timer " << i;
   }
+}
+
+TEST_F(TestTimersManager, mixed_wall_and_paused_ros_timer)
+{
+  auto context = rclcpp::contexts::get_global_default_context();
+  auto timers_manager = std::make_shared<TimersManager>(context);
+
+  auto ros_clock = std::make_shared<rclcpp::Clock>(RCL_ROS_TIME);
+  rcl_clock_t * clock_handle = ros_clock->get_clock_handle();
+  ASSERT_EQ(RCL_RET_OK, rcl_enable_ros_time_override(clock_handle));
+  ASSERT_EQ(RCL_RET_OK, rcl_set_ros_time_override(clock_handle, RCL_S_TO_NS(100)));
+
+  std::atomic<size_t> sim_runs{0};
+  auto sim_timer = rclcpp::GenericTimer<CallbackT>::make_shared(
+    ros_clock,
+    10ms,
+    [&sim_runs]() {
+      sim_runs++;
+    },
+    context);
+
+  std::mutex mtx;
+  std::condition_variable cv;
+  std::atomic<size_t> wall_runs{0};
+  auto wall_timer = TimerT::make_shared(
+    20ms,
+    [&]() {
+      if (++wall_runs >= 3u) {
+        std::lock_guard<std::mutex> lock(mtx);
+        cv.notify_all();
+      }
+    },
+    context);
+
+  // Add the paused ROS timer (shorter nominal period) before the wall timer.
+  // Previously, sim_timer stayed at the head of the single heap and starved wall_timer.
+  timers_manager->add_timer(sim_timer);
+  timers_manager->add_timer(wall_timer);
+
+  timers_manager->start();
+
+  {
+    std::unique_lock<std::mutex> lock(mtx);
+    EXPECT_TRUE(cv.wait_for(lock, 2s, [&wall_runs]() {return wall_runs.load() >= 3u;}));
+  }
+  EXPECT_EQ(0u, sim_runs.load());
+
+  timers_manager->stop();
+}
+
+TEST_F(TestTimersManager, mixed_long_wall_and_advancing_ros_timer)
+{
+  auto context = rclcpp::contexts::get_global_default_context();
+  auto timers_manager = std::make_shared<TimersManager>(context);
+
+  auto ros_clock = std::make_shared<rclcpp::Clock>(RCL_ROS_TIME);
+  rcl_clock_t * clock_handle = ros_clock->get_clock_handle();
+  ASSERT_EQ(RCL_RET_OK, rcl_enable_ros_time_override(clock_handle));
+  ASSERT_EQ(RCL_RET_OK, rcl_set_ros_time_override(clock_handle, RCL_S_TO_NS(100)));
+
+  std::mutex mtx;
+  std::condition_variable cv;
+  std::atomic<size_t> sim_runs{0};
+  auto sim_timer = rclcpp::GenericTimer<CallbackT>::make_shared(
+    ros_clock,
+    50ms,
+    [&]() {
+      ++sim_runs;
+      std::lock_guard<std::mutex> lock(mtx);
+      cv.notify_all();
+    },
+    context);
+
+  std::atomic<size_t> wall_runs{0};
+  auto wall_timer = TimerT::make_shared(
+    10s,
+    [&wall_runs]() {
+      wall_runs++;
+    },
+    context);
+
+  timers_manager->add_timer(wall_timer);
+  timers_manager->add_timer(sim_timer);
+
+  timers_manager->start();
+  // Give the timers thread a moment to enter wait_for(10s)
+  std::this_thread::sleep_for(20ms);
+
+  // Advance ROS time past sim_timer's period; jump callback should wake run_timers() immediately
+  {
+    std::lock_guard<std::mutex> clock_lock(ros_clock->get_clock_mutex());
+    ASSERT_EQ(
+      RCL_RET_OK,
+      rcl_set_ros_time_override(clock_handle, RCL_S_TO_NS(100) + RCL_MS_TO_NS(60)));
+  }
+
+  {
+    std::unique_lock<std::mutex> lock(mtx);
+    EXPECT_TRUE(cv.wait_for(lock, 2s, [&sim_runs]() {return sim_runs.load() >= 1u;}));
+  }
+  EXPECT_EQ(0u, wall_runs.load());
+
+  timers_manager->stop();
+}
+
+TEST_F(TestTimersManager, mixed_timers_manual_execute_head_timer)
+{
+  auto context = rclcpp::contexts::get_global_default_context();
+  auto timers_manager = std::make_shared<TimersManager>(context);
+
+  auto ros_clock = std::make_shared<rclcpp::Clock>(RCL_ROS_TIME);
+  rcl_clock_t * clock_handle = ros_clock->get_clock_handle();
+  ASSERT_EQ(RCL_RET_OK, rcl_enable_ros_time_override(clock_handle));
+  ASSERT_EQ(RCL_RET_OK, rcl_set_ros_time_override(clock_handle, RCL_S_TO_NS(100)));
+
+  size_t sim_runs = 0;
+  auto sim_timer = rclcpp::GenericTimer<CallbackT>::make_shared(
+    ros_clock,
+    10ms,
+    [&sim_runs]() {
+      sim_runs++;
+    },
+    context);
+
+  size_t wall_runs = 0;
+  auto wall_timer = TimerT::make_shared(
+    20ms,
+    [&wall_runs]() {
+      wall_runs++;
+    },
+    context);
+
+  timers_manager->add_timer(sim_timer);
+  timers_manager->add_timer(wall_timer);
+
+  std::this_thread::sleep_for(30ms);
+
+  EXPECT_EQ(1u, timers_manager->get_number_ready_timers());
+  EXPECT_TRUE(timers_manager->execute_head_timer());
+  EXPECT_EQ(1u, wall_runs);
+  EXPECT_EQ(0u, sim_runs);
+  EXPECT_FALSE(timers_manager->execute_head_timer());
 }

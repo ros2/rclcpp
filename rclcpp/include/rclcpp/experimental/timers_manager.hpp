@@ -24,8 +24,10 @@
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
+#include "rclcpp/clock.hpp"
 #include "rclcpp/context.hpp"
 #include "rclcpp/timer.hpp"
 
@@ -505,6 +507,13 @@ private:
     std::vector<TimerPtr> owned_heap_;
   };
 
+  struct RosClockTimers
+  {
+    std::weak_ptr<rclcpp::Clock> clock;
+    WeakTimersHeap heap;
+    rclcpp::JumpHandler::SharedPtr jump_handler;
+  };
+
   /**
    * @brief Implements a loop that keeps executing ready timers.
    * This function is executed in the timers thread.
@@ -515,20 +524,59 @@ private:
    * @brief Get the amount of time before the next timer triggers.
    * This function is not thread safe, acquire a mutex before calling it.
    *
+   * \param[in] include_active_ros_time If false, active ROS time timers that are not yet ready
+   *   do not contribute a wall-clock timeout (because jump callbacks wake the manager thread).
    * @return std::optional<std::chrono::nanoseconds> to wait,
    * the returned value could be negative if the timer is already expired
    * or std::chrono::nanoseconds::max() if the heap is empty.
-   * If the head timer was cancelled, then this will return a nullopt.
+   * If all timers are cancelled (or waiting on active ROS time when include_active_ros_time is
+   * false), then this will return a nullopt.
    * This function is not thread safe, acquire the timers_mutex_ before calling it.
    */
-  std::optional<std::chrono::nanoseconds> get_head_timeout_unsafe();
+  std::optional<std::chrono::nanoseconds> get_head_timeout_unsafe(
+    bool include_active_ros_time = true);
+
+  /**
+   * @brief Get the head timeout for a single timer heap.
+   * This function is not thread safe, acquire the timers_mutex_ before calling it.
+   */
+  std::optional<std::chrono::nanoseconds> get_heap_head_timeout_unsafe(
+    WeakTimersHeap & weak_heap);
 
   /**
    * @brief Executes all the timers currently ready when the function is invoked
    * while keeping the heap correctly sorted.
    * This function is not thread safe, acquire the timers_mutex_ before calling it.
+   *
+   * \param[in] reheapify If true, re-heapify each heap before checking ready timers.
    */
-  void execute_ready_timers_unsafe();
+  void execute_ready_timers_unsafe(bool reheapify = false);
+
+  /**
+   * @brief Executes all ready timers in a single heap.
+   * This function is not thread safe, acquire the timers_mutex_ before calling it.
+   */
+  void execute_heap_ready_timers_unsafe(WeakTimersHeap & weak_heap, bool reheapify);
+
+  /**
+   * @brief Executes the head timer of a single heap if ready.
+   * This function is not thread safe, acquire the timers_mutex_ before calling it.
+   */
+  bool execute_heap_head_timer_unsafe(WeakTimersHeap & weak_heap);
+
+  /**
+   * @brief Find the heap corresponding to a timer's clock, or nullptr if not present.
+   * This function is not thread safe, acquire the timers_mutex_ before calling it.
+   */
+  WeakTimersHeap * find_heap_for_timer_unsafe(const TimerPtr & timer);
+
+  /**
+   * @brief Remove expired or empty ROS clock heap entries.
+   * Jump handlers are moved into removed_jump_handlers so they can be destroyed outside
+   * timers_mutex_.
+   */
+  void prune_empty_ros_heaps_unsafe(
+    std::vector<rclcpp::JumpHandler::SharedPtr> & removed_jump_handlers);
 
   // Callback to be called when timer is ready
   std::function<void(const rclcpp::TimerBase *,
@@ -543,13 +591,16 @@ private:
   // Notifies the timers thread whenever timers are added/removed
   std::condition_variable timers_cv_;
   // Flag used as predicate by timers_cv_ that denotes one or more timers being added/removed
-  bool timers_updated_ {false};
+  // or a ROS clock time jump.
+  std::atomic<bool> timers_updated_ {false};
   // Indicates whether the timers thread is currently running or not
   std::atomic<bool> running_ {false};
   // Parent context used to understand if ROS is still active
   std::shared_ptr<rclcpp::Context> context_;
-  // Timers heap storage with weak ownership
-  WeakTimersHeap weak_timers_heap_;
+  // Timers heap storage grouped by clock so timers on different clocks do not block each other
+  WeakTimersHeap steady_timers_heap_;
+  WeakTimersHeap system_timers_heap_;
+  std::unordered_map<const rclcpp::Clock *, RosClockTimers> ros_timers_heaps_;
 };
 
 }  // namespace experimental
