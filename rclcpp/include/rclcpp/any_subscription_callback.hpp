@@ -29,6 +29,7 @@
 #include "tracetools/utils.hpp"
 
 #include "rclcpp/allocator/allocator_common.hpp"
+#include "rclcpp/allocator/allocator_deleter.hpp"
 #include "rclcpp/detail/subscription_callback_type_helper.hpp"
 #include "rclcpp/function_traits.hpp"
 #include "rclcpp/message_info.hpp"
@@ -420,41 +421,34 @@ public:
   create_ros_unique_ptr_from_ros_shared_ptr_message(
     const std::shared_ptr<const ROSMessageType> & message)
   {
-    auto ptr = ROSMessageTypeAllocatorTraits::allocate(ros_message_type_allocator_, 1);
-    ROSMessageTypeAllocatorTraits::construct(ros_message_type_allocator_, ptr, *message);
-    return std::unique_ptr<ROSMessageType, ROSMessageTypeDeleter>(ptr, ros_message_type_deleter_);
+    return allocator::allocate_unique_with_deleter<ROSMessageType>(
+      ros_message_type_allocator_, ros_message_type_deleter_, *message);
   }
 
   std::unique_ptr<rclcpp::SerializedMessage, SerializedMessageDeleter>
   create_serialized_message_unique_ptr_from_shared_ptr(
     const std::shared_ptr<const rclcpp::SerializedMessage> & serialized_message)
   {
-    auto ptr = SerializedMessageAllocatorTraits::allocate(serialized_message_allocator_, 1);
-    SerializedMessageAllocatorTraits::construct(
-      serialized_message_allocator_, ptr, *serialized_message);
-    return std::unique_ptr<
-      rclcpp::SerializedMessage,
-      SerializedMessageDeleter
-    >(ptr, serialized_message_deleter_);
+    return allocator::allocate_unique_with_deleter<rclcpp::SerializedMessage>(
+      serialized_message_allocator_, serialized_message_deleter_, *serialized_message);
   }
 
   std::unique_ptr<SubscribedType, SubscribedTypeDeleter>
   create_custom_unique_ptr_from_custom_shared_ptr_message(
     const std::shared_ptr<const SubscribedType> & message)
   {
-    auto ptr = SubscribedTypeAllocatorTraits::allocate(subscribed_type_allocator_, 1);
-    SubscribedTypeAllocatorTraits::construct(subscribed_type_allocator_, ptr, *message);
-    return std::unique_ptr<SubscribedType, SubscribedTypeDeleter>(ptr, subscribed_type_deleter_);
+    return allocator::allocate_unique_with_deleter<SubscribedType>(
+      subscribed_type_allocator_, subscribed_type_deleter_, *message);
   }
 
   std::unique_ptr<SubscribedType, SubscribedTypeDeleter>
   convert_ros_message_to_custom_type_unique_ptr(const ROSMessageType & msg)
   {
     if constexpr (rclcpp::TypeAdapter<MessageT>::is_specialized::value) {
-      auto ptr = SubscribedTypeAllocatorTraits::allocate(subscribed_type_allocator_, 1);
-      SubscribedTypeAllocatorTraits::construct(subscribed_type_allocator_, ptr);
+      auto ptr = allocator::allocate_unique_with_deleter<SubscribedType>(
+        subscribed_type_allocator_, subscribed_type_deleter_);
       rclcpp::TypeAdapter<MessageT>::convert_to_custom(msg, *ptr);
-      return std::unique_ptr<SubscribedType, SubscribedTypeDeleter>(ptr, subscribed_type_deleter_);
+      return ptr;
     } else {
       throw std::runtime_error(
               "convert_ros_message_to_custom_type_unique_ptr "
@@ -466,10 +460,10 @@ public:
   convert_custom_type_to_ros_message_unique_ptr(const SubscribedType & msg)
   {
     if constexpr (rclcpp::TypeAdapter<MessageT>::is_specialized::value) {
-      auto ptr = ROSMessageTypeAllocatorTraits::allocate(ros_message_type_allocator_, 1);
-      ROSMessageTypeAllocatorTraits::construct(ros_message_type_allocator_, ptr);
+      auto ptr = allocator::allocate_unique_with_deleter<ROSMessageType>(
+        ros_message_type_allocator_, ros_message_type_deleter_);
       rclcpp::TypeAdapter<MessageT>::convert_to_ros_message(msg, *ptr);
-      return std::unique_ptr<ROSMessageType, ROSMessageTypeDeleter>(ptr, ros_message_type_deleter_);
+      return ptr;
     } else {
       static_assert(
         !sizeof(MessageT *),

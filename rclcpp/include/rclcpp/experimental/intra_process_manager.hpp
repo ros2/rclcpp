@@ -743,10 +743,9 @@ private:
         } else {
           // Copy the message since we have additional subscriptions to serve
           Deleter deleter = message.get_deleter();
-          auto ptr = MessageAllocTraits::allocate(allocator, 1);
-          MessageAllocTraits::construct(allocator, ptr, *message);
-
-          subscription->provide_intra_process_data(MessageUniquePtr(ptr, deleter));
+          auto copy = allocator::allocate_unique_with_deleter<MessageT>(
+            allocator, deleter, *message);
+          subscription->provide_intra_process_data(std::move(copy));
         }
 
         continue;
@@ -767,12 +766,12 @@ private:
 
       if constexpr (rclcpp::TypeAdapter<MessageT, ROSMessageType>::is_specialized::value) {
         ROSMessageTypeAllocator ros_message_alloc(allocator);
-        auto ptr = ROSMessageTypeAllocatorTraits::allocate(ros_message_alloc, 1);
-        ROSMessageTypeAllocatorTraits::construct(ros_message_alloc, ptr);
         ROSMessageTypeDeleter deleter;
         allocator::set_allocator_for_deleter(&deleter, &allocator);
-        rclcpp::TypeAdapter<MessageT, ROSMessageType>::convert_to_ros_message(*message, *ptr);
-        auto ros_msg = std::unique_ptr<ROSMessageType, ROSMessageTypeDeleter>(ptr, deleter);
+        auto ros_msg = allocator::allocate_unique_with_deleter<ROSMessageType>(
+          ros_message_alloc, deleter);
+        rclcpp::TypeAdapter<MessageT, ROSMessageType>::convert_to_ros_message(
+          *message, *ros_msg);
         ros_message_subscription->provide_intra_process_message(std::move(ros_msg));
       } else {
         if constexpr (std::is_same<MessageT, ROSMessageType>::value) {
@@ -785,11 +784,9 @@ private:
             // Copy the message since we have additional subscriptions to serve
             Deleter deleter = message.get_deleter();
             allocator::set_allocator_for_deleter(&deleter, &allocator);
-            auto ptr = MessageAllocTraits::allocate(allocator, 1);
-            MessageAllocTraits::construct(allocator, ptr, *message);
-
-            ros_message_subscription->provide_intra_process_message(
-              MessageUniquePtr(ptr, deleter));
+            auto copy = allocator::allocate_unique_with_deleter<MessageT>(
+              allocator, deleter, *message);
+            ros_message_subscription->provide_intra_process_message(std::move(copy));
           }
         }
       }

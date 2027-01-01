@@ -15,8 +15,11 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <memory>
+#include <new>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -98,6 +101,74 @@ struct TypeAdapter<double, std_msgs::msg::Float64>
     custom_type & destination)
   {
     destination = source.data;
+  }
+};
+
+}  // namespace rclcpp
+
+struct OverloadedNewString
+{
+  static inline std::atomic<int> news{0};
+  static inline std::atomic<int> deletes{0};
+  static inline std::atomic<int> mismatches{0};
+  static constexpr std::size_t kMagic = 0x52434c4350504e45ULL;
+
+  static void reset_counters()
+  {
+    news.store(0);
+    deletes.store(0);
+    mismatches.store(0);
+  }
+
+  static void * operator new(std::size_t n)
+  {
+    news.fetch_add(1);
+    auto * raw = static_cast<unsigned char *>(::operator new(n + sizeof(std::size_t)));
+    *reinterpret_cast<std::size_t *>(raw) = kMagic;
+    return raw + sizeof(std::size_t);
+  }
+
+  static void operator delete(void * p)
+  {
+    deletes.fetch_add(1);
+    if (p == nullptr) {
+      return;
+    }
+    auto * raw = static_cast<unsigned char *>(p) - sizeof(std::size_t);
+    if (*reinterpret_cast<std::size_t *>(raw) != kMagic) {
+      mismatches.fetch_add(1);
+      return;
+    }
+    ::operator delete(raw);
+  }
+
+  std::string data;
+};
+
+namespace rclcpp
+{
+
+template<>
+struct TypeAdapter<OverloadedNewString, rclcpp::msg::String>
+{
+  using is_specialized = std::true_type;
+  using custom_type = OverloadedNewString;
+  using ros_message_type = rclcpp::msg::String;
+
+  static void
+  convert_to_ros_message(
+    const custom_type & source,
+    ros_message_type & destination)
+  {
+    destination.data = source.data;
+  }
+
+  static void
+  convert_to_custom(
+    const ros_message_type & source,
+    custom_type & destination)
+  {
+    destination.data = source.data;
   }
 };
 
@@ -988,4 +1059,80 @@ TEST_F(
     wait_for_message_to_be_received(is_received, node);
     ASSERT_TRUE(is_received);
   }
+}
+
+TEST_F(
+  test_intra_process_within_one_node,
+  type_adapted_overloaded_new_delete_unique_and_shared_buffers)
+{
+  using Adapted = rclcpp::TypeAdapter<OverloadedNewString, rclcpp::msg::String>;
+
+  auto run_scenario = [](
+    rclcpp::IntraProcessBufferType buffer_type,
+    bool two_subs,
+    bool publish_ros_msg)
+    {
+      OverloadedNewString::reset_counters();
+      {
+        auto node = rclcpp::Node::make_shared(
+          "test_overloaded_new_delete",
+          rclcpp::NodeOptions().use_intra_process_comms(true));
+        const std::string topic = "overloaded_new_topic";
+
+        rclcpp::SubscriptionOptions sub_opts;
+        sub_opts.intra_process_buffer_type = buffer_type;
+
+        bool received_1 = false;
+        bool received_2 = !two_subs;
+        auto sub1 = node->create_subscription<Adapted>(
+          topic, 10,
+          [&received_1](std::unique_ptr<OverloadedNewString> msg) {
+            EXPECT_EQ(msg->data, "hello");
+            received_1 = true;
+          },
+          sub_opts);
+
+        rclcpp::Subscription<Adapted>::SharedPtr sub2;
+        if (two_subs) {
+          sub2 = node->create_subscription<Adapted>(
+            topic, 10,
+            [&received_2](std::unique_ptr<OverloadedNewString> msg) {
+              EXPECT_EQ(msg->data, "hello");
+              received_2 = true;
+            },
+            sub_opts);
+        }
+
+        if (publish_ros_msg) {
+          auto ros_pub = node->create_publisher<rclcpp::msg::String>(topic, 10);
+          auto msg = std::make_unique<rclcpp::msg::String>();
+          msg->data = "hello";
+          ros_pub->publish(std::move(msg));
+        } else {
+          auto pub = node->create_publisher<Adapted>(topic, 10);
+          auto msg = std::make_unique<OverloadedNewString>();
+          msg->data = "hello";
+          pub->publish(std::move(msg));
+        }
+
+        wait_for_message_to_be_received(received_1, node);
+        if (two_subs) {
+          wait_for_message_to_be_received(received_2, node);
+        }
+        EXPECT_TRUE(received_1);
+        EXPECT_TRUE(received_2);
+      }
+      EXPECT_EQ(OverloadedNewString::mismatches.load(), 0);
+      EXPECT_GT(OverloadedNewString::news.load(), 0);
+      EXPECT_EQ(OverloadedNewString::news.load(), OverloadedNewString::deletes.load());
+    };
+
+  // Multi-subscriber UniquePtr buffer (exercises intra_process_manager copy path)
+  run_scenario(rclcpp::IntraProcessBufferType::UniquePtr, true, false);
+  // SharedPtr buffer with unique_ptr callback (exercises TypedIntraProcessBuffer::consume_unique)
+  run_scenario(rclcpp::IntraProcessBufferType::SharedPtr, false, false);
+  run_scenario(rclcpp::IntraProcessBufferType::SharedPtr, true, false);
+  // ROS message publisher -> TypeAdapter unique_ptr subscriber with both buffer types
+  run_scenario(rclcpp::IntraProcessBufferType::UniquePtr, false, true);
+  run_scenario(rclcpp::IntraProcessBufferType::SharedPtr, false, true);
 }

@@ -24,6 +24,7 @@
 #include "rcl/guard_condition.h"
 #include "rcl/wait.h"
 
+#include "rclcpp/allocator/allocator_deleter.hpp"
 #include "rclcpp/experimental/buffers/intra_process_buffer.hpp"
 #include "rclcpp/experimental/create_intra_process_buffer.hpp"
 #include "rclcpp/experimental/subscription_intra_process_base.hpp"
@@ -119,10 +120,10 @@ public:
   convert_ros_message_to_subscribed_type_unique_ptr(const ROSMessageType & msg)
   {
     if constexpr (!std::is_same<SubscribedType, ROSMessageType>::value) {
-      auto ptr = SubscribedTypeAllocatorTraits::allocate(subscribed_type_allocator_, 1);
-      SubscribedTypeAllocatorTraits::construct(subscribed_type_allocator_, ptr);
+      auto ptr = allocator::allocate_unique_with_deleter<SubscribedType>(
+        subscribed_type_allocator_, subscribed_type_deleter_);
       rclcpp::TypeAdapter<SubscribedType, ROSMessageType>::convert_to_custom(msg, *ptr);
-      return SubscribedTypeUniquePtr(ptr, subscribed_type_deleter_);
+      return ptr;
     } else {
       throw std::runtime_error(
               "convert_ros_message_to_subscribed_type_unique_ptr "
