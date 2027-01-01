@@ -230,6 +230,8 @@ public:
     bool in_queue = false;
 
 protected:
+    friend class CBGScheduler;
+
     CBGScheduler & scheduler;
 
     /**
@@ -373,16 +375,19 @@ private:
    */
   void callback_group_ready(CallbackGroupHandle *handle, bool callback_group_was_idle)
   {
+    bool has_ready = false;
     {
       std::lock_guard l(ready_callback_groups_mutex);
+      std::lock_guard handle_lock(handle->get_ready_mutex());
 
-      if (!handle->in_queue) {
+      has_ready = handle->has_ready_entities();
+      if (!handle->in_queue && has_ready) {
         ready_callback_groups.push_back(handle);
         handle->in_queue = true;
       }
     }
 
-    if(callback_group_was_idle) {
+    if (callback_group_was_idle && has_ready) {
       unblock_one_worker_thread();
     }
   }
