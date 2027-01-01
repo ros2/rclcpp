@@ -116,8 +116,9 @@ See :doc:`guide` for the goal states and the allowed transitions.
    feedback message) and ``result_callback`` (``WrappedResult``).
 
 ``ClientGoalHandle<ActionT>``
-   ``get_goal_id()``, ``get_status()`` (an ``action_msgs::msg::GoalStatus`` value),
-   ``is_feedback_aware()``, ``is_result_aware()``.
+   ``get_goal_id()``, ``get_goal_stamp()`` (the time the server accepted the goal, from the goal response),
+   ``get_status()`` (an ``action_msgs::msg::GoalStatus`` value), ``is_feedback_aware()``,
+   ``is_result_aware()``.
 
 ``WrappedResult``
    ``goal_id``, ``code`` (a ``ResultCode``) and ``result`` (the result message).

@@ -455,6 +455,18 @@ ServerBase::execute_goal_request_received(
       // Copy out goal handle since action server storage disappears when it is fini'd
       *handle = *rcl_handle;
 
+      // Send the time rcl_action stamped the goal with in the response. Rejected goals keep a
+      // zero stamp.
+      rcl_action_goal_info_t accepted_info = rcl_action_get_zero_initialized_goal_info();
+      ret = rcl_action_goal_handle_get_info(handle.get(), &accepted_info);
+      if (RCL_RET_OK != ret) {
+        rclcpp::exceptions::throw_from_rcl_error(ret);
+      }
+      decltype(action_msgs::msg::GoalInfo::stamp) stamp;
+      stamp.sec = accepted_info.stamp.sec;
+      stamp.nanosec = accepted_info.stamp.nanosec;
+      set_goal_response_stamp(response_pair.second, stamp);
+
       pimpl_->goal_handles_[uuid] = handle;
       unordered_map_lock.unlock();
 
