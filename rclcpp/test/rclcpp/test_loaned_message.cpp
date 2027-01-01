@@ -148,3 +148,70 @@ TEST_F(TestLoanedMessage, move_loaned_message) {
   ASSERT_EQ(42.0f, loaned_msg_moved_to.get().float32_value);
   SUCCEED();
 }
+
+TEST_F(TestLoanedMessage, moved_loan_keeps_its_origin_when_capability_changes) {
+  auto node = std::make_shared<rclcpp::Node>("loan_origin_test");
+  auto publisher = node->create_publisher<MessageT>("topic", 1);
+  bool available = true;
+  size_t returns = 0;
+  auto capability = mocking_utils::patch(
+    "lib:rclcpp", rcl_publisher_can_loan_messages,
+    [&available](const rcl_publisher_t *) {return available;});
+  auto borrow = mocking_utils::patch(
+    "self", rcl_borrow_loaned_message,
+    [](const rcl_publisher_t *, const rosidl_message_type_support_t *, void ** message) {
+      *message = new MessageT();
+      return RCL_RET_OK;
+    });
+  auto give_back = mocking_utils::patch(
+    "self", rcl_return_loaned_message_from_publisher,
+    [&returns](const rcl_publisher_t *, void * message) {
+      ++returns;
+      delete static_cast<MessageT *>(message);
+      return RCL_RET_OK;
+    });
+  {
+    auto original = publisher->borrow_loaned_message();
+    available = false;
+    auto moved = std::move(original);
+    EXPECT_TRUE(moved.is_valid());
+  }
+  EXPECT_EQ(1u, returns);
+  {
+    auto fallback = publisher->borrow_loaned_message();
+    available = true;
+  }
+  EXPECT_EQ(1u, returns);
+}
+
+// The context can shut down between the capability check and the RCL publish call.
+TEST_F(TestLoanedMessage, return_loan_if_shutdown_prevents_publication) {
+  auto context = std::make_shared<rclcpp::Context>();
+  context->init(0, nullptr);
+  auto node = std::make_shared<rclcpp::Node>(
+    "shutdown_loan_test", rclcpp::NodeOptions().context(context));
+  auto publisher = node->create_publisher<MessageT>("topic", 1);
+  auto capability = mocking_utils::patch_and_return(
+    "lib:rclcpp", rcl_publisher_can_loan_messages, true);
+  MessageT storage;
+  auto borrow = mocking_utils::patch(
+    "self", rcl_borrow_loaned_message,
+    [&storage](const rcl_publisher_t *, const rosidl_message_type_support_t *, void ** message) {
+      *message = &storage;
+      return RCL_RET_OK;
+    });
+  size_t returns = 0;
+  auto give_back = mocking_utils::patch(
+    "self", rcl_return_loaned_message_from_publisher,
+    [&](const rcl_publisher_t *, void * message) {
+      EXPECT_EQ(&storage, message);
+      ++returns;
+      return RCL_RET_OK;
+    });
+  {
+    auto loan = publisher->borrow_loaned_message();
+    context->shutdown("test");
+    publisher->publish(std::move(loan));
+  }
+  EXPECT_EQ(1u, returns);
+}

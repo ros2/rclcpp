@@ -60,9 +60,10 @@ public:
     MessageAllocator allocator)
   : pub_(pub),
     message_(nullptr),
-    message_allocator_(std::move(allocator))
+    message_allocator_(std::move(allocator)),
+    from_middleware_(pub.can_loan_messages())
   {
-    if (pub_.can_loan_messages()) {
+    if (from_middleware_) {
       void * message_ptr = nullptr;
       auto ret = rcl_borrow_loaned_message(
         pub_.get_publisher_handle().get(),
@@ -85,7 +86,8 @@ public:
   LoanedMessage(LoanedMessage<MessageT> && other)
   : pub_(std::move(other.pub_)),
     message_(std::move(other.message_)),
-    message_allocator_(std::move(other.message_allocator_))
+    message_allocator_(std::move(other.message_allocator_)),
+    from_middleware_(other.from_middleware_)
   {
     other.message_ = nullptr;
   }
@@ -110,7 +112,7 @@ public:
       return;
     }
 
-    if (pub_.can_loan_messages()) {
+    if (from_middleware_) {
       // return allocated memory to the middleware
       auto ret =
         rcl_return_loaned_message_from_publisher(pub_.get_publisher_handle().get(), message_);
@@ -170,7 +172,7 @@ public:
     auto msg = message_;
     message_ = nullptr;
 
-    if (pub_.can_loan_messages()) {
+    if (from_middleware_) {
       return std::unique_ptr<MessageT, std::function<void(MessageT *)>>(msg, [](MessageT *) {});
     }
 
@@ -189,6 +191,9 @@ protected:
   MessageT * message_;
 
   MessageAllocator message_allocator_;
+
+  // The publisher can lose loan capability at shutdown without changing who owns the storage.
+  const bool from_middleware_;
 
   /// Deleted copy constructor to preserve memory integrity.
   LoanedMessage(const LoanedMessage<MessageT> & other) = delete;
