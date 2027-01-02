@@ -18,7 +18,9 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <type_traits>
 #include <utility>
+#include <variant>
 
 #include "rclcpp/any_subscription_callback.hpp"
 #include "rclcpp/detail/subscription_callback_type_helper.hpp"
@@ -241,6 +243,222 @@ TEST_F(TestAnySubscriptionCallback, unset_dispatch_throw) {
     std::runtime_error);
 }
 
+TEST_F(TestAnySubscriptionCallback, unset_queries) {
+  EXPECT_FALSE(any_subscription_callback_.use_take_shared_method());
+  EXPECT_FALSE(any_subscription_callback_.is_serialized_message_callback());
+}
+
+// An empty std::function is the same as no callback, whichever signature it has.
+template<typename SignatureT>
+void
+expect_empty_function_is_unset()
+{
+  using test_msgs::msg::Empty;
+  rclcpp::MessageInfo message_info;
+  rclcpp::AnySubscriptionCallback<Empty> asc;
+  // Replace a callback, so that this also covers clearing one which was set before.
+  asc.set([](const Empty &) {});
+  asc.set(std::function<SignatureT>());
+
+  EXPECT_FALSE(asc.use_take_shared_method());
+  EXPECT_FALSE(asc.is_serialized_message_callback());
+  EXPECT_THROW(asc.dispatch(std::make_shared<Empty>(), message_info), std::runtime_error);
+  EXPECT_THROW(
+    asc.dispatch(std::make_shared<rclcpp::SerializedMessage>(), message_info),
+    std::runtime_error);
+  EXPECT_THROW(
+    asc.dispatch_intra_process(std::make_shared<const Empty>(), message_info),
+    std::runtime_error);
+  EXPECT_THROW(
+    asc.dispatch_intra_process(std::make_unique<Empty>(), message_info),
+    std::runtime_error);
+}
+
+TEST_F(TestAnySubscriptionCallback, empty_function_is_unset) {
+  using test_msgs::msg::Empty;
+  using rclcpp::MessageInfo;
+  using rclcpp::SerializedMessage;
+  expect_empty_function_is_unset<void(const Empty &)>();
+  expect_empty_function_is_unset<void(const Empty &, const MessageInfo &)>();
+  expect_empty_function_is_unset<void(std::unique_ptr<Empty>)>();
+  expect_empty_function_is_unset<void(std::shared_ptr<const Empty>)>();
+  expect_empty_function_is_unset<void(const std::shared_ptr<const Empty> &)>();
+  expect_empty_function_is_unset<void(const SerializedMessage &)>();
+  expect_empty_function_is_unset<void(std::shared_ptr<const SerializedMessage>)>();
+}
+
+TEST_F(TestAnySubscriptionCallback, copy_is_independent) {
+  int first_count = 0;
+  int second_count = 0;
+  any_subscription_callback_.set(
+    [&first_count](const test_msgs::msg::Empty &) {++first_count;});
+
+  rclcpp::AnySubscriptionCallback<test_msgs::msg::Empty> copy(any_subscription_callback_);
+  any_subscription_callback_.set(
+    [&second_count](std::unique_ptr<test_msgs::msg::Empty>) {++second_count;});
+
+  EXPECT_TRUE(copy.use_take_shared_method());
+  EXPECT_FALSE(any_subscription_callback_.use_take_shared_method());
+  copy.dispatch(msg_shared_ptr_, message_info_);
+  EXPECT_EQ(1, first_count);
+  EXPECT_EQ(0, second_count);
+  any_subscription_callback_.dispatch(msg_shared_ptr_, message_info_);
+  EXPECT_EQ(1, first_count);
+  EXPECT_EQ(1, second_count);
+}
+
+TEST_F(TestAnySubscriptionCallback, copy_keeps_disabled_state) {
+  int callback_count = 0;
+  any_subscription_callback_.set(
+    [&callback_count](const test_msgs::msg::Empty &) {++callback_count;});
+  any_subscription_callback_.disable();
+
+  rclcpp::AnySubscriptionCallback<test_msgs::msg::Empty> copy(any_subscription_callback_);
+  copy.dispatch(msg_shared_ptr_, message_info_);
+  EXPECT_EQ(0, callback_count);
+  copy.enable();
+  copy.dispatch(msg_shared_ptr_, message_info_);
+  EXPECT_EQ(1, callback_count);
+}
+
+// Check the queries for a signature, with and without the message info.
+template<typename MessageT, typename ArgT>
+void
+expect_queries(bool use_take_shared_method, bool is_serialized_message_callback)
+{
+  rclcpp::AnySubscriptionCallback<MessageT> asc;
+  asc.set(std::function<void(ArgT)>([](ArgT) {}));
+  EXPECT_EQ(use_take_shared_method, asc.use_take_shared_method());
+  EXPECT_EQ(is_serialized_message_callback, asc.is_serialized_message_callback());
+
+  asc.set(
+    std::function<void(ArgT, const rclcpp::MessageInfo &)>(
+      [](ArgT, const rclcpp::MessageInfo &) {}));
+  EXPECT_EQ(use_take_shared_method, asc.use_take_shared_method());
+  EXPECT_EQ(is_serialized_message_callback, asc.is_serialized_message_callback());
+}
+
+template<typename MessageT, typename ArgMessageT>
+void
+expect_queries_for_message(bool const_uses_take_shared_method, bool is_serialized_message_callback)
+{
+  const bool serialized = is_serialized_message_callback;
+  expect_queries<MessageT, const ArgMessageT &>(const_uses_take_shared_method, serialized);
+  expect_queries<MessageT, std::shared_ptr<const ArgMessageT>>(
+    const_uses_take_shared_method, serialized);
+  expect_queries<MessageT, const std::shared_ptr<const ArgMessageT> &>(
+    const_uses_take_shared_method, serialized);
+  expect_queries<MessageT, std::unique_ptr<ArgMessageT>>(false, serialized);
+  expect_queries<MessageT, std::shared_ptr<ArgMessageT>>(false, serialized);
+}
+
+TEST_F(TestAnySubscriptionCallback, queries_for_every_signature) {
+  expect_queries_for_message<test_msgs::msg::Empty, test_msgs::msg::Empty>(true, false);
+  expect_queries_for_message<test_msgs::msg::Empty, rclcpp::SerializedMessage>(false, true);
+}
+
+TEST_F(TestAnySubscriptionCallbackTA, queries_for_every_signature) {
+  expect_queries_for_message<MyTA, MyEmpty>(true, false);
+  // The message has to be converted, so there is nothing to share.
+  expect_queries_for_message<MyTA, test_msgs::msg::Empty>(false, false);
+  expect_queries_for_message<MyTA, rclcpp::SerializedMessage>(false, true);
+}
+
+// An intra-process message is passed on without copying it whenever the signature allows that.
+template<typename MessageT, typename SubscribedT>
+void
+expect_intra_process_does_not_copy()
+{
+  rclcpp::AnySubscriptionCallback<MessageT> asc;
+  rclcpp::MessageInfo message_info;
+  const SubscribedT * received = nullptr;
+  // The message is kept alive, so that a copy can't get the same address.
+  std::shared_ptr<const SubscribedT> keep;
+
+  auto check = [&](bool shared_is_copied) {
+      auto unique_msg = std::make_unique<SubscribedT>();
+      const SubscribedT * sent = unique_msg.get();
+      asc.dispatch_intra_process(std::move(unique_msg), message_info);
+      EXPECT_EQ(sent, received);
+
+      auto shared_msg = std::make_shared<const SubscribedT>();
+      asc.dispatch_intra_process(shared_msg, message_info);
+      EXPECT_EQ(shared_is_copied, shared_msg.get() != received);
+    };
+
+  asc.set([&](const SubscribedT & msg) {received = &msg;});
+  check(false);
+  asc.set([&](std::shared_ptr<const SubscribedT> msg) {received = msg.get(); keep = msg;});
+  check(false);
+  asc.set([&](std::unique_ptr<SubscribedT> msg) {received = msg.get(); keep = std::move(msg);});
+  check(true);
+}
+
+TEST_F(TestAnySubscriptionCallback, intra_process_does_not_copy) {
+  expect_intra_process_does_not_copy<test_msgs::msg::Empty, test_msgs::msg::Empty>();
+}
+
+TEST_F(TestAnySubscriptionCallbackTA, intra_process_does_not_copy) {
+  expect_intra_process_does_not_copy<MyTA, MyEmpty>();
+}
+
+// Check that SelectSignature finds the alternative which assigning to the variant would select.
+template<typename MessageT, typename ... ArgsT>
+void
+expect_same_selection_as_variant()
+{
+  using VariantT = typename rclcpp::detail::AnySubscriptionCallbackHelper<
+    MessageT, std::allocator<void>>::variant_type;
+  using FunctionT = std::function<void(ArgsT...)>;
+  using SelectedT = typename rclcpp::detail::SelectSignature<FunctionT, VariantT>::type;
+
+  static_assert(std::is_assignable_v<VariantT &, FunctionT> == !std::is_void_v<SelectedT>);
+  if constexpr (!std::is_void_v<SelectedT>) {
+    VariantT variant;
+    variant = FunctionT([](ArgsT ...) {});
+    EXPECT_TRUE(std::holds_alternative<SelectedT>(variant)) << "index " << variant.index();
+  }
+}
+
+template<typename MessageT, typename ArgT>
+void
+expect_same_selection_with_and_without_info()
+{
+  expect_same_selection_as_variant<MessageT, ArgT>();
+  expect_same_selection_as_variant<MessageT, ArgT, const rclcpp::MessageInfo &>();
+  expect_same_selection_as_variant<MessageT, ArgT, rclcpp::MessageInfo>();
+}
+
+template<typename MessageT, typename ArgMessageT>
+void
+expect_same_selection_for_message()
+{
+  expect_same_selection_with_and_without_info<MessageT, ArgMessageT>();
+  expect_same_selection_with_and_without_info<MessageT, ArgMessageT &>();
+  expect_same_selection_with_and_without_info<MessageT, const ArgMessageT &>();
+  expect_same_selection_with_and_without_info<MessageT, std::unique_ptr<ArgMessageT>>();
+  expect_same_selection_with_and_without_info<MessageT, std::shared_ptr<ArgMessageT>>();
+  expect_same_selection_with_and_without_info<MessageT, std::shared_ptr<const ArgMessageT>>();
+  expect_same_selection_with_and_without_info<MessageT, const std::shared_ptr<ArgMessageT> &>();
+  expect_same_selection_with_and_without_info<
+    MessageT, const std::shared_ptr<const ArgMessageT> &>();
+}
+
+template<typename MessageT>
+void
+expect_same_selection_for_all_messages()
+{
+  expect_same_selection_for_message<MessageT, test_msgs::msg::Empty>();
+  expect_same_selection_for_message<MessageT, MyEmpty>();
+  expect_same_selection_for_message<MessageT, rclcpp::SerializedMessage>();
+}
+
+TEST(TestSelectSignature, same_as_variant_assignment) {
+  expect_same_selection_for_all_messages<test_msgs::msg::Empty>();
+  expect_same_selection_for_all_messages<MyTA>();
+  expect_same_selection_for_all_messages<rclcpp::SerializedMessage>();
+}
+
 //
 // Testing disable and enable callbacks
 //
@@ -359,6 +577,42 @@ TEST_F(TestAnySubscriptionCallbackTA, disable_enable_callbacks_type_adapter) {
   asc.enable();
   asc.dispatch_intra_process(msg_shared_ptr_, message_info_);
   EXPECT_EQ(2, callback_count.load());
+}
+
+// Taking the message by value is not a signature of its own, it uses the const reference one.
+TEST_F(TestAnySubscriptionCallback, message_by_value) {
+  int callback_count = 0;
+  rclcpp::AnySubscriptionCallback<test_msgs::msg::Empty> asc;
+
+  asc.set([&callback_count](test_msgs::msg::Empty) {++callback_count;});
+  EXPECT_TRUE(asc.use_take_shared_method());
+  asc.dispatch(msg_shared_ptr_, message_info_);
+  asc.dispatch_intra_process(msg_shared_ptr_, message_info_);
+  asc.dispatch_intra_process(get_unique_ptr_msg(), message_info_);
+  EXPECT_EQ(3, callback_count);
+
+  asc.set([&callback_count](test_msgs::msg::Empty, rclcpp::MessageInfo) {++callback_count;});
+  asc.dispatch(msg_shared_ptr_, message_info_);
+  EXPECT_EQ(4, callback_count);
+
+  asc.set(std::function<void(test_msgs::msg::Empty)>());
+  EXPECT_THROW(asc.dispatch(msg_shared_ptr_, message_info_), std::runtime_error);
+}
+
+TEST_F(TestAnySubscriptionCallbackTA, message_by_value_type_adapter) {
+  int custom_count = 0;
+  int ros_count = 0;
+  rclcpp::AnySubscriptionCallback<MyTA> asc;
+
+  asc.set([&custom_count](MyEmpty) {++custom_count;});
+  asc.dispatch(std::make_shared<test_msgs::msg::Empty>(), message_info_);
+  asc.dispatch_intra_process(msg_shared_ptr_, message_info_);
+  EXPECT_EQ(2, custom_count);
+
+  asc.set([&ros_count](test_msgs::msg::Empty) {++ros_count;});
+  asc.dispatch(std::make_shared<test_msgs::msg::Empty>(), message_info_);
+  asc.dispatch_intra_process(msg_shared_ptr_, message_info_);
+  EXPECT_EQ(2, ros_count);
 }
 
 //
