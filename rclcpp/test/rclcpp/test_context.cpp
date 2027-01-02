@@ -14,6 +14,7 @@
 #include <gtest/gtest.h>
 
 #include <atomic>
+#include <chrono>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -310,4 +311,80 @@ TEST(TestContext, check_context_destroyed) {
   }
 
   ASSERT_EQ(ctx.use_count(), 1u);
+}
+
+// A sleep that starts after the shutdown must not block for the full duration.
+TEST(TestContext, sleep_for_after_shutdown) {
+  auto context = std::make_shared<rclcpp::Context>();
+  context->init(0, nullptr);
+  EXPECT_TRUE(context->sleep_for(std::chrono::milliseconds(1)));
+  context->shutdown("before the sleep");
+
+  const auto start = std::chrono::steady_clock::now();
+  EXPECT_FALSE(context->sleep_for(std::chrono::seconds(5)));
+  EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(2));
+}
+
+// Only slept in full if the interruption fails, so that a slow machine can't fail the tests.
+constexpr auto kInterruptedSleepDuration = std::chrono::seconds(30);
+
+// Start a thread that calls sleep_for(), and return once that call is in progress.
+// sleep_for() holds a reference to the rcl context that it started with, so wait for that.
+static std::thread start_sleeping(const rclcpp::Context::SharedPtr & context, bool & sleep_result)
+{
+  const std::weak_ptr<rcl_context_t> rcl_context = context->get_rcl_context();
+  const auto initial_use_count = rcl_context.use_count();
+  std::thread sleeper([context, &sleep_result]() {
+      sleep_result = context->sleep_for(kInterruptedSleepDuration);
+    });
+  while (rcl_context.use_count() <= initial_use_count) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  return sleeper;
+}
+
+// A shutdown must wake up a thread that is already sleeping.
+TEST(TestContext, sleep_for_interrupted_by_shutdown) {
+  auto context = std::make_shared<rclcpp::Context>();
+  context->init(0, nullptr);
+
+  bool sleep_result = true;
+  const auto start = std::chrono::steady_clock::now();
+  std::thread sleeper = start_sleeping(context, sleep_result);
+  context->shutdown("during the sleep");
+  sleeper.join();
+
+  EXPECT_FALSE(sleep_result);
+  EXPECT_LT(std::chrono::steady_clock::now() - start, kInterruptedSleepDuration);
+}
+
+// A shutdown must wake up a sleeping thread even if the context is initialized again right away.
+TEST(TestContext, sleep_for_interrupted_by_shutdown_and_init) {
+  auto context = std::make_shared<rclcpp::Context>();
+  context->init(0, nullptr);
+
+  bool sleep_result = true;
+  const auto start = std::chrono::steady_clock::now();
+  std::thread sleeper = start_sleeping(context, sleep_result);
+  // This callback runs after the rcl shutdown, but before the sleeping thread is notified. So the
+  // context is always initialized again by the time that the thread wakes up.
+  const auto handle = context->add_on_shutdown_callback([&context]() {context->init(0, nullptr);});
+  context->shutdown("during the sleep");
+  context->remove_on_shutdown_callback(handle);
+  sleeper.join();
+  EXPECT_TRUE(context->is_valid());
+
+  EXPECT_FALSE(sleep_result);
+  EXPECT_LT(std::chrono::steady_clock::now() - start, kInterruptedSleepDuration);
+  context->shutdown("end of the test");
+}
+
+// A context that was never initialized is not shut down, so the sleep takes the full time.
+TEST(TestContext, sleep_for_never_initialized) {
+  auto context = std::make_shared<rclcpp::Context>();
+  constexpr auto duration = std::chrono::milliseconds(100);
+
+  const auto start = std::chrono::steady_clock::now();
+  EXPECT_FALSE(context->sleep_for(duration));
+  EXPECT_GE(std::chrono::steady_clock::now() - start, duration);
 }

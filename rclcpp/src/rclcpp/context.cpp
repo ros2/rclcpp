@@ -538,22 +538,36 @@ bool
 Context::sleep_for(const std::chrono::nanoseconds & nanoseconds)
 {
   std::chrono::nanoseconds time_left = nanoseconds;
-  do {
-    {
-      std::unique_lock<std::mutex> lock(interrupt_mutex_);
+  // Keep the rcl context from the start of the sleep: it stays invalid after a shutdown, even if
+  // init() is called again, because init() creates a new one.
+  std::shared_ptr<rcl_context_t> local_rcl_context;
+  {
+    std::unique_lock<std::mutex> lock(interrupt_mutex_);
+    const auto is_shut_down = [this, &local_rcl_context]() {
+        if (!local_rcl_context) {
+          // Not initialized yet, which doesn't end the sleep, but init() may be called during it
+          local_rcl_context = rcl_context_;
+        }
+        return local_rcl_context && !rcl_context_is_valid(local_rcl_context.get());
+      };
+    while (!is_shut_down() && time_left > std::chrono::nanoseconds::zero()) {
       auto start = std::chrono::steady_clock::now();
       // this will release the lock while waiting
       interrupt_condition_variable_.wait_for(lock, time_left);
       time_left -= std::chrono::steady_clock::now() - start;
     }
-  } while (time_left > std::chrono::nanoseconds::zero() && this->is_valid());
+  }
   // Return true if the timeout elapsed successfully, otherwise false.
-  return this->is_valid();
+  return local_rcl_context && rcl_context_is_valid(local_rcl_context.get());
 }
 
 void
 Context::interrupt_all_sleep_for()
 {
+  {
+    // Don't notify between the check and the wait in sleep_for()
+    std::lock_guard<std::mutex> lock(interrupt_mutex_);
+  }
   interrupt_condition_variable_.notify_all();
 }
 
