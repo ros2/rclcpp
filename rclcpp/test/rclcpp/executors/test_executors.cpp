@@ -123,9 +123,16 @@ TYPED_TEST(TestExecutors, testRaceConditionAddNode)
   using ExecutorType = TypeParam;
 
   // Spawn some threads to do some heavy work
+#ifdef _WIN32
+  // With 5 threads per core, this test takes 20 to 30 seconds per executor on Windows and starves
+  // the tests of other packages running at the same time.
+  const size_t stress_thread_count = std::thread::hardware_concurrency();
+#else
+  const size_t stress_thread_count = 5 * std::thread::hardware_concurrency();
+#endif
   std::atomic<bool> should_cancel = false;
   std::vector<std::thread> stress_threads;
-  for (size_t i = 0; i < 5 * std::thread::hardware_concurrency(); i++) {
+  for (size_t i = 0; i < stress_thread_count; i++) {
     stress_threads.emplace_back(
       [&should_cancel, i]() {
         // This is just some arbitrary heavy work
