@@ -276,8 +276,13 @@ private:
   typename TypeT::SharedPtr _find_ptrs_if_impl(
     const Function & func, const std::vector<typename TypeT::WeakPtr> & vect_ptrs) const
   {
-    std::lock_guard<std::mutex> lock(mutex_);
-    for (auto & weak_ptr : vect_ptrs) {
+    // Only copy the weak pointers with the mutex held, see collect_all_ptrs().
+    std::vector<typename TypeT::WeakPtr> weak_ptrs;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      weak_ptrs = vect_ptrs;
+    }
+    for (const auto & weak_ptr : weak_ptrs) {
       auto ref_ptr = weak_ptr.lock();
       if (ref_ptr && func(ref_ptr)) {
         return ref_ptr;
