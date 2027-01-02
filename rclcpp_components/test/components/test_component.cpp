@@ -12,9 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <chrono>
+#include <thread>
+
 #include "rclcpp/node.hpp"
 #include "rclcpp/node_interfaces/node_base_interface.hpp"
 #include "rclcpp/node_options.hpp"
+#include "rclcpp/utilities.hpp"
 
 namespace test_rclcpp_components
 {
@@ -57,6 +61,21 @@ private:
   rclcpp::Node node_;
 };
 
+/// Component with a thread that is still running when the process ends
+class TestComponentThread : public rclcpp::Node
+{
+public:
+  explicit TestComponentThread(rclcpp::NodeOptions options)
+  : rclcpp::Node("test_component_thread", options),
+    timer_(create_wall_timer(std::chrono::seconds(0), []() {rclcpp::shutdown();}))
+  {
+    std::thread([]() {while (true) {std::this_thread::yield();}}).detach();
+  }
+
+private:
+  rclcpp::TimerBase::SharedPtr timer_;
+};
+
 }  // namespace test_rclcpp_components
 
 #include "rclcpp_components/register_node_macro.hpp"
@@ -67,3 +86,4 @@ private:
 RCLCPP_COMPONENTS_REGISTER_NODE(test_rclcpp_components::TestComponentFoo)
 RCLCPP_COMPONENTS_REGISTER_NODE(test_rclcpp_components::TestComponentBar)
 RCLCPP_COMPONENTS_REGISTER_NODE(test_rclcpp_components::TestComponentNoNode)
+RCLCPP_COMPONENTS_REGISTER_NODE(test_rclcpp_components::TestComponentThread)

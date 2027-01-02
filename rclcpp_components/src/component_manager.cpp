@@ -134,6 +134,8 @@ ComponentManager::create_component_factory(const ComponentResource & resource)
     RCLCPP_INFO(get_logger(), "Load Library: %s", library_path.c_str());
     try {
       loaders_[library_path] = std::make_unique<class_loader::ClassLoader>(library_path);
+      // Never unload the library: threads that it started may still run when the process ends.
+      class_loader::impl::pinLibrary(library_path);
     } catch (const std::exception & ex) {
       throw ComponentManagerException("Failed to load library: " + std::string(ex.what()));
     } catch (...) {
